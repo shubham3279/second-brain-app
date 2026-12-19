@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Second brain</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#3654f5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sidekick">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"><div>
+<svg viewBox="0 0 100 86" aria-hidden="true">
+<g fill="#ffd9d1"><rect x="6" y="32" width="14" height="6" rx="3"/><rect x="6" y="46" width="14" height="6" rx="3"/><rect x="6" y="60" width="14" height="6" rx="3"/><rect x="80" y="32" width="14" height="6" rx="3"/><rect x="80" y="46" width="14" height="6" rx="3"/><rect x="80" y="60" width="14" height="6" rx="3"/></g>
+<path d="M50 18C50 8 60 12 60 4" fill="none" stroke="#ffd9d1" stroke-width="4" stroke-linecap="round"/><circle cx="61" cy="5" r="4.5" fill="#fff"/>
+<rect x="16" y="18" width="68" height="76" rx="18" fill="#ff6b57"/><path d="M70 18h-4c10 8 8 50 0 76h18V36a18 18 0 0 0-14-18z" fill="#e2503d"/>
+<rect x="25" y="29" width="50" height="35" rx="13" fill="#fff4ef"/>
+<g id="eyes" fill="#14182b"><circle cx="40" cy="44" r="4"/><circle cx="60" cy="44" r="4"/></g>
+<path d="M45 53q5 5 10 0" fill="none" stroke="#14182b" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="38" y="73" width="24" height="5" rx="2.5" fill="#ffd9d1"/>
+</svg>
+<div class="who"><h1 id="name">Sidekick</h1><button id="status" type="button"></button></div>
+<a id="gear" href="#settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></svg></a>
+</div></header>
+<main id="main"></main>
+<nav id="tabs" aria-label="Tabs"><div>
+<a href="#today"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Today</a>
+<a href="#feed"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h4"/></svg>Feed</a>
+<a href="#goals"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>Goals</a>
+<a href="#ideas"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3 11v1h6v-1a6 6 0 0 0-3-11z"/></svg>Ideas</a>
+<a href="#notes"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg>Notes</a>
+</div></nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>

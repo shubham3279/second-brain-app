@@ -1,0 +1,139 @@
+// Pure text helpers: merging, sections, lists and dates. No DOM, no network.
+
+export const pad = n => String(n).padStart(2, '0');
+export const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const dailyPath = (d = new Date()) => `daily/${dayKey(d)}.md`;
+export const longDate = (d = new Date()) =>
+  `${d.toLocaleDateString('en-GB', { weekday: 'long' })}, ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'long' })} ${d.getFullYear()}`;
+export const daysAgo = n => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - n); };
+export const title = path => path.split('/').pop().replace(/\.md$/i, '');
+
+// ---------- three-way merge, by line ----------
+
+// Changes that turn lines a into lines b: [{ s, e, lines }] replaces a[s..e) with lines.
+function changes(a, b) {
+  let p = 0, ea = a.length, eb = b.length;
+  while (p < ea && p < eb && a[p] === b[p]) p++;
+  while (ea > p && eb > p && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const n = ea - p, m = eb - p;
+  if (!n && !m) return [];
+  if (!n || !m || n * m > 4e6) return [{ s: p, e: ea, lines: b.slice(p, eb) }];
+  const w = m + 1, t = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    t[i * w + j] = a[p + i] === b[p + j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+  const out = [];
+  let i = 0, j = 0, cur = null;
+  const open = () => cur ??= { s: p + i, e: p + i, lines: [] };
+  while (i < n || j < m) {
+    if (i < n && j < m && a[p + i] === b[p + j]) { if (cur) { out.push(cur); cur = null; } i++; j++; }
+    else if (j < m && (i === n || t[i * w + j + 1] >= t[(i + 1) * w + j])) open().lines.push(b[p + j++]);
+    else { open(); i++; cur.e = p + i; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+// Keeps both sides' edits. Where both changed the same lines, both versions stay: nothing is dropped.
+export function merge(base, mine, theirs) {
+  if (mine === theirs || theirs === base) return mine;
+  if (mine === base) return theirs;
+  const B = base.split('\n'), M = changes(B, mine.split('\n')), T = changes(B, theirs.split('\n'));
+  const out = [];
+  let at = 0, i = 0, j = 0;
+  const touch = (c, s, e) => (c.s < e && s < c.e) || c.s === s;
+  while (i < M.length || j < T.length) {
+    const first = j >= T.length || (i < M.length && M[i].s <= T[j].s) ? M[i] : T[j];
+    let { s, e } = first;
+    const mi = i, tj = j;
+    for (let grew = true; grew;) {
+      grew = false;
+      while (i < M.length && touch(M[i], s, e)) { e = Math.max(e, M[i++].e); grew = true; }
+      while (j < T.length && touch(T[j], s, e)) { e = Math.max(e, T[j++].e); grew = true; }
+    }
+    const side = list => {
+      const r = []; let k = s;
+      for (const c of list) { r.push(...B.slice(k, c.s), ...c.lines); k = c.e; }
+      return r.concat(B.slice(k, e));
+    };
+    out.push(...B.slice(at, s));
+    const a = M.slice(mi, i), b = T.slice(tj, j);
+    if (!b.length) out.push(...side(a));
+    else if (!a.length) out.push(...side(b));
+    else {
+      const x = side(a), y = side(b), have = new Set(x);
+      out.push(...x, ...y.filter(l => !have.has(l)));
+    }
+    at = e;
+  }
+  return out.concat(B.slice(at)).join('\n');
+}
+
+// ---------- sections and lists ----------
+
+export const newDaily = (d = new Date()) => `# ${longDate(d)}\n`;
+
+export function addToSection(text, heading, line) {
+  const L = text.replace(/\s+$/, '').split('\n');
+  const h = L.findIndex(l => l.trim().toLowerCase() === `## ${heading}`.toLowerCase());
+  if (h < 0) return `${L.join('\n')}\n\n## ${heading}\n\n${line}\n`.replace(/^\n+/, '');
+  let end = L.findIndex((l, i) => i > h && /^#{1,2} /.test(l));
+  if (end < 0) end = L.length;
+  let k = end;
+  while (k > h + 1 && !L[k - 1].trim()) k--;
+  const add = k === h + 1 ? ['', line] : [line];
+  if (end < L.length) add.push('');
+  L.splice(k, end - k, ...add);
+  return L.join('\n') + '\n';
+}
+
+const ITEM = /^[-*] \[([ xX])\] (.+)$/;
+export function items(text) {
+  const out = [];
+  (text || '').split('\n').forEach((l, n) => {
+    const m = l.match(ITEM);
+    if (m) out.push({ line: n, raw: l, done: m[1] !== ' ', title: m[2].trim(), notes: [] });
+    else if (out.length && /^\s+[-*] /.test(l)) out.at(-1).notes.push(l.replace(/^\s+[-*] /, '').trim());
+  });
+  return out;
+}
+
+export function toggleLine(text, n, raw) {
+  const L = text.split('\n');
+  if (L[n] !== raw) n = L.indexOf(raw);
+  if (n < 0) return text;
+  L[n] = L[n].replace(/\[([ xX])\]/, (_, c) => c === ' ' ? '[x]' : '[ ]');
+  return L.join('\n');
+}
+
+export const addItem = (text, heading, t, note) =>
+  `${(text || `# ${heading}\n`).replace(/\s+$/, '')}\n${/\n[-*] |\n\s+[-*] /.test(text || '') ? '' : '\n'}- [ ] ${t}\n${note ? `  - ${note}\n` : ''}`;
+
+const doneLine = (l, t) => { const m = l.match(/^\s*[-*] \[[xX]\] (.+)$/); return !!m && m[1].trim().toLowerCase() === t.toLowerCase(); };
+export const didGoal = (text, t) => (text || '').split('\n').some(l => doneLine(l, t));
+export const undoGoal = (text, t) => text.split('\n').filter(l => !doneLine(l, t)).join('\n');
+
+// feed.md and ideas.md: groups of items, each with a reason under it.
+export function groups(text) {
+  const out = { updated: '', list: [] };
+  let g = null;
+  for (const l of (text || '').split('\n')) {
+    let m;
+    if ((m = l.match(/^Updated:\s*(.+)$/i))) out.updated = m[1].trim();
+    else if ((m = l.match(/^## (.+)$/))) out.list.push(g = { name: m[1].trim(), items: [] });
+    else if ((m = l.match(/^[-*] (.+)$/))) {
+      if (!g) out.list.push(g = { name: '', items: [] });
+      const k = m[1].match(/^\[(.+)\]\((https?:\/\/.+)\)$/);
+      g.items.push({ title: k ? k[1] : m[1].trim(), url: k ? k[2] : '', why: '' });
+    } else if ((m = l.match(/^\s+[-*] (.+)$/)) && g?.items.length) g.items.at(-1).why ||= m[1].trim();
+  }
+  return out;
+}
+
+// ---------- links between notes ----------
+
+export const links = text => [...(text || '').matchAll(/\[\[([^\[\]]+)\]\]/g)].map(m => m[1].split('|')[0].split('#')[0].trim());
+export function resolve(name, paths) {
+  const n = name.toLowerCase().replace(/\.md$/, '');
+  return paths.find(p => p.toLowerCase() === n + '.md') || paths.find(p => title(p).toLowerCase() === n) || null;
+}
+export const cleanPath = s => s.split('/').map(x => x.replace(/[\\:*?"<>|#^\[\]]/g, '').replace(/^\.+/, '').trim()).filter(Boolean).join('/').replace(/\.md$/i, '');
