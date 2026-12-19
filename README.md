@@ -1,4 +1,4 @@
-# Second brain app
+# Pie
 
 A small web app for markdown notes kept in a private GitHub repo. Five tabs: Today, Feed, Goals, Ideas and Notes. Works offline and has no server of its own.
 

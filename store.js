@@ -5,7 +5,7 @@ import { merge, IMAGE, find } from './lib.js';
 export const files = new Map();
 const pics = new Map();                 // image path -> its id on GitHub; the image itself is fetched when needed
 export const state = { status: 'idle', message: '', lastSync: 0 };
-export const conf = { repo: '', key: '', name: 'Sidekick' };
+export const conf = { repo: '', key: '', name: 'Pie' };
 export const held = new Set();          // notes with a half-typed character: left alone until it lands
 let db, changed = () => {}, timer = 0, running = null, again = false;
 export const onChange = f => changed = f;
@@ -26,6 +26,7 @@ export async function open() {
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
   Object.assign(conf, await tx('meta', 'readonly', s => s.get('conf')) || {});
+  if (conf.name === 'Sidekick') conf.name = 'Pie';
   for (const f of await tx('files', 'readonly', s => s.getAll())) files.set(f.path, f);
   for (const [p, sha] of await tx('meta', 'readonly', s => s.get('pics')) || []) pics.set(p, sha);
   navigator.storage?.persist?.().catch(() => {});

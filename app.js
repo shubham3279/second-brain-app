@@ -66,7 +66,7 @@ const views = {
   settings() {
     const wait = S.waiting();
     return [back(), h('h2', { class: 'gap' }, 'Settings'),
-      h('label', { class: 'field' }, 'Sidekick’s name', h('input', { id: 'myname', value: conf.name, maxlength: 24, onchange: e => { conf.name = e.target.value.trim() || 'Sidekick'; S.saveConf(); top(); } })),
+      h('label', { class: 'field' }, 'Its name', h('input', { id: 'myname', value: conf.name, maxlength: 24, onchange: e => { conf.name = e.target.value.trim() || 'Pie'; S.saveConf(); top(); } })),
       h('h3', null, 'Notes repo'), h('p', null, conf.repo),
       h('p', { class: 'dim small' }, (state.lastSync ? 'Last synced ' + new Date(state.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Not synced since opening') + (wait ? `. ${wait} waiting to save.` : '. Everything is saved.')),
       state.message && h('p', { class: 'gap' }, state.message),
