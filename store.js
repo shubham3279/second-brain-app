@@ -5,7 +5,7 @@ import { merge } from './lib.js';
 export const files = new Map();
 export const state = { status: 'idle', message: '', lastSync: 0 };
 export const conf = { repo: '', key: '', name: 'Sidekick' };
-export const held = new Set();          // notes open in the editor: left alone until closed
+export const held = new Set();          // notes with a half-typed character: left alone until it lands
 let db, changed = () => {}, timer = 0, running = null, again = false;
 export const onChange = f => changed = f;
 
@@ -42,11 +42,11 @@ export const waiting = () => [...files.values()].filter(dirty).length;
 export const paths = () => [...files.values()].filter(f => !f.gone).map(f => f.path);
 export const read = path => { const f = files.get(path); return f && !f.gone ? f.text : undefined; };
 
-export function write(path, text) {
+export function write(path, text, wait) {
   const f = files.get(path) || { path, base: undefined, sha: undefined };
   if (f.text === text && !f.gone) return;
   f.text = text; f.gone = false;
-  files.set(path, f); keep(f); changed(); later();
+  files.set(path, f); keep(f); changed(); later(wait);
 }
 export function remove(path) {
   const f = files.get(path); if (!f) return;

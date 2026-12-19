@@ -8,4 +8,6 @@ This repo holds only the app. Notes load on a device after its owner enters a Gi
 - `lib.js`: merging and text formats
 - `md.js`: markdown display
 - `app.js`: screens
+- `notes.js`, `editor.js`, `graph.js`: the Notes tab
+- `vendor/`: CodeMirror 6 and KaTeX (both MIT), bundled with esbuild from npm
 - `sw.js`: offline copy of the app. Change `V` on every release

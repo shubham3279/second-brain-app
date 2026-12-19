@@ -1,12 +1,13 @@
 import * as S from './store.js';
 import * as T from './lib.js';
 import { h, render as md, inline } from './md.js';
+import * as N from './notes.js';
+const { wiki } = N;
 
 const $ = id => document.getElementById(id), { conf, state } = S;
 const OPEN = 'open-items.md', GOALS = 'goals.md';
-let query = '', editing = null, connecting = false;
-const toggles = path => (n, raw) => S.write(path, T.toggleLine(S.read(path) ?? '', n, raw));
-const href = path => '#note/' + encodeURIComponent(path);
+let connecting = false;
+const edit = (path, start) => { if (S.read(path) === undefined) S.write(path, start); location.hash = N.href(path); };
 
 // ---------- actions ----------
 const today = () => S.read(T.dailyPath()) ?? T.newDaily();
@@ -15,10 +16,6 @@ const flip = t => S.write(T.dailyPath(), T.didGoal(today(), t) ? T.undoGoal(toda
 const tick = (path, it) => S.write(path, T.toggleLine(S.read(path) ?? '', it.line, it.raw));
 const live = path => T.items(S.read(path)).filter(i => !i.done);
 
-function wiki(raw) {
-  const [target, label] = raw.split('|'), name = target.split('#')[0].trim(), p = T.resolve(name, S.paths());
-  return h('a', { href: p ? href(p) : '#new/' + encodeURIComponent(name), class: p ? null : 'missing' }, label || target);
-}
 const form = (id, hint, go, button = 'Add') => h('form', { class: 'add', onsubmit: e => { e.preventDefault(); const i = $(id), v = i.value.trim(); if (v) { i.value = ''; go(v); } } },
   h('input', { id, placeholder: hint, 'aria-label': hint, autocomplete: 'off', enterkeyhint: 'done' }), h('button', { class: 'go' }, button));
 const none = t => h('p', { class: 'dim' }, S.files.size || state.lastSync ? t : 'Getting your notes');
@@ -65,26 +62,7 @@ const views = {
         h('div', { class: 'row gap' }, h('button', { disabled: have.has(i.title), onclick: () => S.write(OPEN, T.addItem(S.read(OPEN), 'Open items', i.title)) }, have.has(i.title) ? 'Added' : 'Add to Today'),
           h('button', { onclick: e => navigator.clipboard.writeText(`Help me start this: ${i.title}. ${i.why}`).then(() => e.target.textContent = 'Copied', () => e.target.textContent = 'Could not copy') }, 'Copy for Claude'))))) : h('div', { class: 'gap' }, none('Nothing here yet. Claude fills this in.'))];
   },
-  notes() {
-    const list = h('div', { id: 'list' });
-    fill(list);
-    return [h('h2', null, 'Notes'), h('div', { class: 'row gap' }, h('button', { class: 'go', onclick: () => location.hash = 'new/' }, 'New note')),
-      h('input', { id: 'search', class: 'gap', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: query, autocomplete: 'off', oninput: e => { query = e.target.value; fill($('list')); } }), list];
-  },
-  note(path) {
-    const text = S.read(path);
-    if (text === undefined) return [back(), h('h2', { class: 'gap' }, T.title(path)), none('This note isn’t here. It may have been deleted.')];
-    const refs = S.paths().filter(p => p !== path && T.links(S.read(p)).some(l => T.resolve(l, S.paths()) === path));
-    return [h('div', { class: 'row' }, back(), h('button', { class: 'go', onclick: () => edit(path) }, 'Edit')),
-      h('p', { class: 'dim small gap' }, path), !/^# /m.test(text) && h('h2', null, T.title(path)), md(text, { wiki, toggle: toggles(path) }),
-      refs.length > 0 && [h('h3', null, 'Linked from'), refs.map(p => row(p))],
-      h('div', { class: 'row gap' }, h('button', { class: 'danger', onclick: e => { const b = e.target; if (b.dataset.sure) { S.remove(path); location.hash = 'notes'; } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete note'; }, 4000); } } }, 'Delete note'))];
-  },
-  new(name) {
-    return [back(), h('h2', { class: 'gap' }, 'New note'), h('p', { class: 'dim' }, 'Use a slash to put it in a folder, like maths/graphs.'),
-      h('form', { class: 'add', onsubmit: e => { e.preventDefault(); const c = T.cleanPath($('newname').value); if (!c) return; const p = S.paths().find(x => x.toLowerCase() === c.toLowerCase() + '.md'); p ? location.hash = href(p) : edit(c + '.md', `# ${T.title(c)}\n\n`, true); } },
-        h('input', { id: 'newname', placeholder: 'Name', 'aria-label': 'Note name', value: name, autocomplete: 'off' }), h('button', { class: 'go' }, 'Create'))];
-  },
+  ...N.views,
   settings() {
     const wait = S.waiting();
     return [back(), h('h2', { class: 'gap' }, 'Settings'),
@@ -115,64 +93,45 @@ const views = {
   },
 };
 const back = () => h('button', { onclick: () => history.length > 1 ? history.back() : location.hash = 'notes' }, 'Back');
-const plain = t => t.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^#{1,6} .*$/gm, '').replace(/[#*`>\[\]]/g, '').replace(/\s+/g, ' ').trim();
-function row(p, q) {
-  let s = plain(S.read(p)); const at = q ? s.toLowerCase().indexOf(q) : -1;
-  if (at > 30) s = '…' + s.slice(at - 20);
-  const folder = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', m = p.match(/^daily\/(\d{4})-(\d\d)-(\d\d)\.md$/);
-  return h('a', { class: 'note', href: href(p) }, h('b', null, m ? T.longDate(new Date(+m[1], m[2] - 1, +m[3])) : T.title(p)), h('span', null, (folder && !m ? folder + ' · ' : '') + (s.slice(0, 140) || 'Empty')));
-}
-function fill(list) {
-  const q = query.trim().toLowerCase(), all = S.paths().filter(p => !['CLAUDE.md', 'README.md', 'feed.md', 'ideas.md'].includes(p)), words = q.split(/\s+/).filter(Boolean);
-  const hit = p => { const t = (p + '\n' + S.read(p)).toLowerCase(); return words.every(w => t.includes(w)); };
-  const score = p => T.title(p).toLowerCase().includes(q) ? 0 : 1;
-  if (q) { const r = all.filter(hit).sort((a, b) => score(a) - score(b) || a.localeCompare(b)); list.replaceChildren(...(r.length ? r.slice(0, 200).map(p => row(p, words[0])) : [h('p', { class: 'dim gap' }, 'No notes match.')])); return; }
-  const daily = all.filter(p => p.startsWith('daily/')).sort().reverse(), rest = all.filter(p => !p.startsWith('daily/')).sort((a, b) => a.localeCompare(b));
-  list.replaceChildren(...(rest.length ? rest.map(p => row(p)) : [h('div', { class: 'gap' }, none('No notes yet.'))]), ...(daily.length ? [h('h3', null, 'Daily'), ...daily.map(p => row(p))] : []));
-}
-
-// ---------- editor ----------
-function edit(path, start = '', fresh = false) {
-  editing = { path, start, fresh }; S.held.add(path);
-  if (location.hash === '#edit') draw(); else fresh ? location.replace('#edit') : location.hash = 'edit';
-}
-function editor() {
-  const { path, start } = editing;
-  const t = h('textarea', { id: 'text', 'aria-label': 'Note text', oninput: () => S.write(path, t.value) });
-  t.value = S.read(path) ?? start;
-  return h('section', { id: 'editor' }, h('div', { class: 'row' }, h('button', { class: 'go', onclick: () => { const f = editing.fresh; if (f && S.read(path) === undefined) S.write(path, t.value); f ? location.replace(href(path)) : history.back(); } }, 'Done'), h('span', { class: 'dim small' }, path)), t);
-}
 
 // ---------- drawing ----------
 function top() {
   $('name').textContent = conf.name;
   const n = S.waiting(), s = state.status;
   $('status').textContent = !conf.key ? 'Your notes, your goals' : s === 'syncing' ? 'Syncing' : s === 'offline' ? (n ? `Offline, ${n} waiting to save` : 'Offline, using saved notes') : s === 'error' ? (state.message || 'Something went wrong') : n ? 'Saving' : 'All saved';
+  document.querySelectorAll('[data-status]').forEach(e => e.textContent = s === 'ok' && !n ? e.dataset.folder || 'Saved' : $('status').textContent);
   $('tabs').hidden = !conf.key; $('gear').hidden = !conf.key;
 }
 let shown = '';
-function draw() {
+function draw(force) {
   top();
   let [name, ...r] = location.hash.slice(1).split('/'), arg = '';
   try { arg = decodeURIComponent(r.join('/')); } catch {}
-  if (name !== 'edit' && editing) { S.held.delete(editing.path); editing = null; S.later(200); }
   if (!conf.key || connecting || name === 'key') name = 'key';
-  else if (name === 'edit' && !editing) name = 'notes';
-  else if (name !== 'edit' && !Object.hasOwn(views, name)) name = 'today';
+  else if (!Object.hasOwn(views, name)) name = 'today';
   const id = name + '/' + arg, same = id === shown, main = $('main');
-  if (same && (name === 'edit' || name === 'key')) return;
+  if (same && name === 'key') return;
+  if (same && !force && (name === 'graph' || (name === 'note' && N.refresh()))) return;
+  if (!same) N.close();
+  document.body.dataset.view = name;
   const keep = {}, at = document.activeElement, focus = same && main.contains(at) && at.id ? [at.id, at.selectionStart, at.selectionEnd] : null, y = main.scrollTop;
   if (same) main.querySelectorAll('input[id]').forEach(i => keep[i.id] = i.value);
-  main.replaceChildren(name === 'edit' ? editor() : h('section', null, views[name](arg).flat(Infinity)));
+  main.replaceChildren(N.views[name] ? h('section', { class: 'wide' }, views[name](arg)) : h('section', null, views[name](arg).flat(Infinity)));
+  top();
   for (const [k, v] of Object.entries(keep)) if ($(k)) $(k).value = v;
   if (focus && $(focus[0])) { const e = $(focus[0]); e.focus({ preventScroll: true }); try { e.setSelectionRange(focus[1], focus[2]); } catch {} }
   main.scrollTop = same ? y : 0; shown = id;
-  const tab = name === 'note' || name === 'new' || name === 'edit' ? 'notes' : name;
+  const tab = N.views[name] ? 'notes' : name;
   $('tabs').querySelectorAll('a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 let due = 0;
 S.onChange(() => { if (!due) due = requestAnimationFrame(() => { due = 0; draw(); }); });
-addEventListener('hashchange', draw);
+addEventListener('hashchange', () => draw());
+N.onRedraw(() => draw(true));
+document.body.append(N.toolbar());
+// Keep the toolbar above the on-screen keyboard.
+const vv = visualViewport, fit = () => { const up = vv.height < innerHeight - 80; document.body.style.height = up ? vv.height + 'px' : ''; if (up) scrollTo(0, 0); };
+vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
 addEventListener('online', () => S.sync());
 addEventListener('offline', () => { state.status = 'offline'; top(); });
 let day = T.dayKey();

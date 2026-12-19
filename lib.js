@@ -132,6 +132,9 @@ export function groups(text) {
 // ---------- links between notes ----------
 
 export const links = text => [...(text || '').matchAll(/\[\[([^\[\]]+)\]\]/g)].map(m => m[1].split('|')[0].split('#')[0].trim());
+const noCode = t => (t || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/`[^`\n]*`/g, '');
+export const tagsOf = t => [...new Set([...noCode(t).matchAll(/(?:^|[\s(])(#[\p{L}_][\p{L}\p{N}_/-]*)/gmu)].map(m => m[1]))];
+export const renameLinks = (text, hit, name) => text.replace(/\[\[([^\[\]|#]+)([^\[\]]*)\]\]/g, (all, l, rest) => hit(l.trim()) ? `[[${name}${rest}]]` : all);
 export function resolve(name, paths) {
   const n = name.toLowerCase().replace(/\.md$/, '');
   return paths.find(p => p.toLowerCase() === n + '.md') || paths.find(p => title(p).toLowerCase() === n) || null;

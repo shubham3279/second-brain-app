@@ -1,4 +1,5 @@
 // Markdown to DOM nodes. Builds elements directly, so note text can never run as HTML.
+import { katex } from './vendor/editor.js';
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -8,7 +9,9 @@ export function h(tag, props, ...kids) {
   e.append(...kids.flat().filter(x => x != null && x !== false));
   return e;
 }
-const INLINE = /(`+)(.+?)\1|\[\[([^\[\]]+)\]\]|\[([^\]]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|\*\*(.+?)\*\*|~~(.+?)~~|\*([^\s*][^*]*?)\*|(?<![\w])_([^_]+)_(?![\w])|(https?:\/\/[^\s<>)]+)/;
+const INLINE = /(`+)(.+?)\1|\[\[([^\[\]]+)\]\]|\[([^\]]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|\*\*(.+?)\*\*|~~(.+?)~~|\*([^\s*][^*]*?)\*|(?<![\w])_([^_]+)_(?![\w])|(https?:\/\/[^\s<>)]+)|(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?![\d$])|==(?=\S)([^=]+)==|(?<![^\s(])(#[\p{L}_][\p{L}\p{N}_\/-]*)/u;
+const maths = (s, block) => { const e = h(block ? 'div' : 'span', { class: block ? 'cm-maths' : null }); katex.render(s, e, { displayMode: block, throwOnError: false }); return e; };
+let tag = t => t;
 export function inline(s, wiki) {
   const out = [];
   for (let m; (m = s.match(INLINE));) {
@@ -21,7 +24,10 @@ export function inline(s, wiki) {
     else if (m[7]) out.push(h('s', null, inline(m[7], wiki)));
     else if (m[8]) out.push(h('em', null, inline(m[8], wiki)));
     else if (m[9]) out.push(h('em', null, inline(m[9], wiki)));
-    else out.push(ext(m[10], [m[10]]));
+    else if (m[10]) out.push(ext(m[10], [m[10]]));
+    else if (m[11]) out.push(maths(m[11]));
+    else if (m[12]) out.push(h('mark', null, inline(m[12], wiki)));
+    else out.push(tag(m[13]));
     s = s.slice(m.index + m[0].length);
   }
   if (s) out.push(s);
@@ -29,7 +35,8 @@ export function inline(s, wiki) {
 }
 const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const width = s => s.replace(/\t/g, '    ').length;
-export function render(text, { wiki, toggle }) {
+export function render(text, { wiki, toggle, tag: onTag }) {
+  tag = onTag || (t => t);
   const L = text.split('\n'), root = h('div', { class: 'md' });
   let i = 0;
   if (L[0] === '---') { const e = L.indexOf('---', 1); if (e > 0) i = e + 1; }
@@ -63,7 +70,8 @@ export function render(text, { wiki, toggle }) {
     else if ((m = l.match(/^(#{1,6}) (.*)$/))) { root.append(h('h' + Math.min(m[1].length, 4), null, inline(m[2], wiki))); i++; }
     else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { root.append(h('hr')); i++; }
     else if (LI.test(l)) root.append(list(0));
-    else if (/^>/.test(l)) { const q = []; while (i < L.length && /^>/.test(L[i])) q.push(L[i++].replace(/^> ?/, '')); root.append(h('blockquote', null, inline(q.join(' '), wiki))); }
+    else if (/^>/.test(l)) { const q = []; while (i < L.length && /^>/.test(L[i])) q.push(L[i++].replace(/^> ?/, '')); const c = q[0].match(/^\[!(\w+)\][+-]?\s*(.*)$/), kids = t => render(t, { wiki, toggle: () => {}, tag: onTag }); root.append(c ? h('div', { class: 'callout ' + c[1].toLowerCase() }, h('b', null, inline(c[2] || c[1][0].toUpperCase() + c[1].slice(1).toLowerCase(), wiki)), q.length > 1 && kids(q.slice(1).join('\n'))) : h('blockquote', null, kids(q.join('\n')))); }
+    else if (/^\$\$/.test(l)) { let s = l.slice(2); i++; while (!s.includes('$$') && i < L.length) s += '\n' + L[i++]; root.append(maths(s.replace(/\$\$\s*$/, '').trim(), true)); }
     else if (l.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(L[i + 1] || '') && L[i + 1].includes('|')) {
       const head = cells(l), rows = []; i += 2;
       while (i < L.length && L[i].includes('|')) rows.push(cells(L[i++]));
@@ -71,7 +79,7 @@ export function render(text, { wiki, toggle }) {
     }
     else {
       const p = [l]; i++;
-      while (i < L.length && L[i].trim() && !/^(#{1,6} |>|\s*(```|~~~))/.test(L[i]) && !LI.test(L[i])) p.push(L[i++]);
+      while (i < L.length && L[i].trim() && !/^(#{1,6} |>|\$\$|\s*(```|~~~))/.test(L[i]) && !LI.test(L[i])) p.push(L[i++]);
       root.append(h('p', null, inline(p.map(x => x.trim()).join(' '), wiki)));
     }
   }
