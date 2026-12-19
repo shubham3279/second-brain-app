@@ -6,6 +6,7 @@ export function graph(nodes, edges, open) {
   const N = nodes.map((n, i) => ({ ...n, x: Math.cos(i * 2.4) * 22 * Math.sqrt(i + 1), y: Math.sin(i * 2.4) * 22 * Math.sqrt(i + 1), vx: 0, vy: 0, deg: 0 }));
   const at = new Map(N.map(n => [n.id, n])), E = edges.map(([a, b]) => [at.get(a), at.get(b)]).filter(e => e[0] && e[1]);
   for (const [a, b] of E) { a.deg++; b.deg++; }
+  const byLinks = [...N].sort((a, b) => b.deg - a.deg);
   const size = n => 5 + Math.min(9, Math.sqrt(n.deg) * 2.6);
   let W = 0, H = 0, zoom = 1, px = 0, py = 0, heat = 1, raf = 0, moved = false;
   const touch = new Map();
@@ -31,11 +32,13 @@ export function graph(nodes, edges, open) {
     g.strokeStyle = css.outlineColor; g.lineWidth = 1.2 / zoom; g.beginPath();
     for (const [a, b] of E) { g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); }
     g.stroke();
-    const names = zoom > .75 || N.length < 40;
     g.font = `600 ${12 / zoom}px system-ui,sans-serif`; g.textAlign = 'center';
-    for (const n of N) {
+    const taken = [];                     // names that would overlap wait until you zoom in
+    for (const n of byLinks) {
       g.fillStyle = n.daily ? css.caretColor : css.color; g.beginPath(); g.arc(n.x, n.y, size(n), 0, 7); g.fill();
-      if (names || n.deg > 3) { g.globalAlpha = .85; g.fillStyle = css.borderTopColor; g.fillText(n.label.length > 24 ? n.label.slice(0, 23) + '…' : n.label, n.x, n.y + size(n) + 14 / zoom); g.globalAlpha = 1; }
+      const name = n.label.length > 24 ? n.label.slice(0, 23) + '…' : n.label, w = g.measureText(name).width / 2 + 4 / zoom, y = n.y + size(n) + 14 / zoom, hgt = 15 / zoom;
+      if (!taken.some(t => Math.abs(t[0] - n.x) < t[2] + w && Math.abs(t[1] - y) < hgt)) {
+        taken.push([n.x, y, w]); g.globalAlpha = .85; g.fillStyle = css.borderTopColor; g.fillText(name, n.x, y); g.globalAlpha = 1; }
     }
   }
   function tick() {

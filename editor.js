@@ -1,9 +1,10 @@
 // The note editor: markdown that formats itself as you type, and shows its symbols only where the cursor is.
 import * as C from './vendor/editor.js';
 import { h } from './md.js';
+import * as T from './lib.js';
 const { EditorState, EditorView, Decoration, WidgetType, syntaxTree, tags: t } = C;
 
-let known = () => true;
+let known = () => true, opened = null;
 const fromOutside = C.Annotation.define();
 const mode = m => new C.LanguageSupport(C.StreamLanguage.define(m));
 const lang = (name, alias, support) => C.LanguageDescription.of({ name, alias, support });
@@ -36,6 +37,13 @@ class Maths extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+class Picture extends WidgetType {
+  constructor(src, size, alt) { super(); this.key = src + '|' + (size || ''); this.make = v => opened.picture(src, size, alt, () => v.requestMeasure()); }
+  eq(o) { return o.key === this.key; }
+  toDOM(v) { return this.make(v); }
+  ignoreEvent() { return false; }
+}
+
 const hide = Decoration.replace({}), mark = c => Decoration.mark({ class: c }), line = c => Decoration.line({ class: c });
 const touches = (state, from, to) => state.selection.ranges.some(r => r.from <= to && r.to >= from);
 const inCode = (tree, pos) => { for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (/Code/.test(n.name)) return true; return false; };
@@ -45,16 +53,20 @@ function decorate(view) {
   const near = (a, b) => view.hasFocus && touches(state, a, b);
   const nearLine = p => { const l = doc.lineAt(p); return near(l.from, l.to); };
   const lines = (a, b, c) => { for (let p = a; p <= b;) { const l = doc.lineAt(p); out.push(line(c).range(l.from)); p = l.to + 1; } };
+  const head = propsEnd(doc.sliceString(0, 5000));
+  if (head && touches(state, 0, head)) lines(0, head, 'cm-props');
   for (const { from, to } of view.visibleRanges) {
     tree.iterate({ from, to, enter(n) {
+      if (head && n.from < head) return n.to > head;
       const N = n.name, up = n.node.parent;
+      if (N === 'Image') return false;
       if (/^ATXHeading/.test(N)) out.push(line('cm-h cm-h' + N.at(-1)).range(doc.lineAt(n.from).from));
       else if (N === 'HeaderMark' && /^ATX/.test(up.name)) { if (!nearLine(n.from)) out.push(hide.range(n.from, Math.min(n.to + 1, doc.lineAt(n.from).to))); }
       else if (N === 'EmphasisMark' || N === 'StrikethroughMark' || (N === 'CodeMark' && up.name === 'InlineCode')) { if (!near(up.from, up.to)) out.push(hide.range(n.from, n.to)); }
       else if (N === 'InlineCode') out.push(mark('cm-icode').range(n.from, n.to));
       else if (N === 'FencedCode') lines(n.from, n.to, 'cm-code');
       else if (N === 'Blockquote') lines(n.from, n.to, 'cm-quote');
-      else if (N === 'QuoteMark') { if (!nearLine(n.from)) out.push(hide.range(n.from, n.to)); }
+      else if (N === 'QuoteMark') { if (!nearLine(n.from)) out.push(hide.range(n.from, n.to + (doc.sliceString(n.to, n.to + 1) === ' '))); }
       else if (N === 'HorizontalRule') { if (!nearLine(n.from)) out.push(Decoration.replace({ widget: new Rule() }).range(n.from, n.to)); }
       else if (N === 'ListMark') {
         const task = /^\s*[-*+] \[[ xX]\] /.test(doc.sliceString(doc.lineAt(n.from).from, n.to + 5));
@@ -78,8 +90,11 @@ function decorate(view) {
       else if (N === 'URL') out.push(Decoration.mark({ class: 'cm-link', attributes: { 'data-url': doc.sliceString(n.from, n.to) } }).range(n.from, n.to));
     } });
     const text = doc.sliceString(from, to);
-    const each = (re, f) => { for (const m of text.matchAll(re)) { const a = from + m.index; if (!inCode(tree, a)) f(m, a, a + m[0].length); } };
-    each(/\[\[([^\[\]\n]+)\]\]/g, (m, a, b) => {
+    const each = (re, f) => { for (const m of text.matchAll(re)) { const a = from + m.index; if (a >= head && !inCode(tree, a)) f(m, a, a + m[0].length); } };
+    const pic = (a, b, src, size, alt) => { if (!near(a, b)) out.push(Decoration.replace({ widget: new Picture(src, size, alt) }).range(a, b)); };
+    each(/!\[\[([^\[\]\n]+)\]\]/g, (m, a, b) => { const [src, size] = m[1].split('|'); if (T.IMAGE.test(src.trim())) pic(a, b, src.trim(), size); });
+    each(/!\[([^\[\]\n]*)\]\(([^()\s]+)\)/g, (m, a, b) => { const [alt, size] = m[1].split('|'); pic(a, b, m[2], size, alt); });
+    each(/(?<!!)\[\[([^\[\]\n]+)\]\]/g, (m, a, b) => {
       const bar = m[1].indexOf('|'), s = a + 2 + (bar >= 0 ? bar + 1 : 0);
       if (near(a, b)) return out.push(mark('cm-link').range(a, b));
       if (s < b - 2) out.push(hide.range(a, s), Decoration.mark({ class: 'cm-link' + (known(m[1]) ? '' : ' missing'), attributes: { 'data-wiki': m[1] } }).range(s, b - 2), hide.range(b - 2, b));
@@ -96,8 +111,16 @@ const preview = C.ViewPlugin.fromClass(class {
 }, { decorations: v => v.decorations });
 
 // $$ blocks $$ span lines, so they need a field of their own.
+export const propsEnd = s => s.startsWith('---\n') ? (i => i < 0 ? 0 : i + 4)(s.indexOf('\n---', 3)) : 0;
+class Props extends WidgetType {
+  constructor(tags) { super(); this.tags = tags; }
+  eq(o) { return o.tags.join() === this.tags.join(); }
+  toDOM(v) { return h('div', { class: 'props' }, h('button', { type: 'button', onmousedown: e => { e.preventDefault(); e.stopPropagation(); v.dispatch({ selection: { anchor: 4 } }); v.focus(); } }, 'Properties'), this.tags.map(x => h('span', { class: 'cm-tag', 'data-tag': x }, x))); }
+  ignoreEvent() { return false; }
+}
 const blocks = state => {
-  const out = [], s = state.doc.toString();
+  const out = [], s = state.doc.toString(), head = propsEnd(s);
+  if (head && !touches(state, 0, head)) out.push(Decoration.replace({ widget: new Props(T.tagsOf(s.slice(0, head))), block: true }).range(0, head));
   for (const m of s.matchAll(/^\$\$([\s\S]+?)\$\$[ \t]*$/gm)) {
     const a = m.index, b = a + m[0].length;
     if (m[1].trim() && !touches(state, a, b) && !inCode(syntaxTree(state), a)) out.push(Decoration.replace({ widget: new Maths(m[1].trim(), true), block: true }).range(a, b));
@@ -119,8 +142,8 @@ export function makeEditor(parent, opts) {
   };
   const hit = e => e.target.closest?.('[data-wiki],[data-url],[data-tag]');
   let pressed = null;
-  known = opts.exists;
-  const view = new EditorView({ parent, state: EditorState.create({ doc: opts.text, extensions: [
+  known = opts.exists; opened = opts;
+  const view = new EditorView({ parent, state: EditorState.create({ doc: opts.text, selection: { anchor: Math.min(opts.text.length, propsEnd(opts.text) && propsEnd(opts.text) + 1) }, extensions: [
     C.history(), EditorView.lineWrapping, C.placeholder('Start writing. Type [[ to link a note.'),
     C.markdown({ base: C.markdownLanguage, codeLanguages, addKeymap: true }), C.syntaxHighlighting(style), preview, blockMaths,
     C.autocompletion({ override: [suggest], icons: false, interactionDelay: 0 }),

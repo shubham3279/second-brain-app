@@ -131,12 +131,22 @@ export function groups(text) {
 
 // ---------- links between notes ----------
 
-export const links = text => [...(text || '').matchAll(/\[\[([^\[\]]+)\]\]/g)].map(m => m[1].split('|')[0].split('#')[0].trim());
+export const links = text => [...noCode(text).matchAll(/\[\[([^\[\]]+)\]\]/g)].map(m => m[1].split('|')[0].split('#')[0].trim()).filter(l => l && !IMAGE.test(l));
 const noCode = t => (t || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/`[^`\n]*`/g, '');
-export const tagsOf = t => [...new Set([...noCode(t).matchAll(/(?:^|[\s(])(#[\p{L}_][\p{L}\p{N}_/-]*)/gmu)].map(m => m[1]))];
+export const tagsOf = t => [...new Set([...frontTags(t), ...[...noCode(t).matchAll(/(?:^|[\s(])(#[\p{L}_][\p{L}\p{N}_/-]*)/gmu)].map(m => m[1])])];
 export const renameLinks = (text, hit, name) => text.replace(/\[\[([^\[\]|#]+)([^\[\]]*)\]\]/g, (all, l, rest) => hit(l.trim()) ? `[[${name}${rest}]]` : all);
-export function resolve(name, paths) {
-  const n = name.toLowerCase().replace(/\.md$/, '');
-  return paths.find(p => p.toLowerCase() === n + '.md') || paths.find(p => title(p).toLowerCase() === n) || null;
+// The note a link means: an exact path, then the end of a path, with the nearest folder winning when names repeat.
+const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
+export function find(name, paths, from = '') {
+  const parts = []; for (const x of (/^\.{1,2}\//.test(name) ? dir(from) + name : name).split('/')) x === '..' ? parts.pop() : x && x !== '.' && parts.push(x);
+  const n = parts.join('/').toLowerCase(), near = dir(from).toLowerCase(); if (!n) return null;
+  const low = paths.map(p => [p, p.toLowerCase()]), hit = low.find(x => x[1] === near + n) || low.find(x => x[1] === n);
+  if (hit) return hit[0];
+  const shared = p => { let i = 0; while (i < p.length && p[i] === near[i]) i++; return p.slice(0, i).split('/').length; };
+  return low.filter(x => x[1].endsWith('/' + n)).sort((a, b) => shared(b[1]) - shared(a[1]) || a[0].length - b[0].length || a[0].localeCompare(b[0]))[0]?.[0] || null;
 }
+export const resolve = (name, paths, from) => name ? find(name.replace(/\.md$/i, '') + '.md', paths, from) : null;
+export const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
+const front = t => t.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1] || '';
+const frontTags = t => { const m = front(t || '').match(/^tags:[ \t]*(.*(?:\n[ \t]*- .*)*)/m); return m ? m[1].replace(/[\[\]"']/g, '').split(/,|\n[ \t]*- /).map(x => x.trim().replace(/^#/, '').replace(/\s+/g, '-')).filter(Boolean).map(x => '#' + x) : []; };
 export const cleanPath = s => s.split('/').map(x => x.replace(/[\\:*?"<>|#^\[\]]/g, '').replace(/^\.+/, '').trim()).filter(Boolean).join('/').replace(/\.md$/i, '');

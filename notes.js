@@ -21,14 +21,26 @@ function info(p) {
   cache.set(p, n); return n;
 }
 const allTags = () => { const m = new Map(); for (const p of list()) for (const t of info(p).tags) m.set(t, (m.get(t) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
-export const follow = raw => { const n = raw.split('|')[0].split('#')[0].trim(), p = T.resolve(n, S.paths()); if (p) go(p); else if (n) create(n); };
+const here = () => cur?.path || '';
+const target = (raw, from) => T.resolve(raw.split('|')[0].split('#')[0].trim(), S.paths(), from);
+// A picture, or a note if the embed names one.
+export function picture(src, size, alt, ready) {
+  const from = here();
+  if (/^https?:/i.test(src)) return h('a', { href: src, target: '_blank', rel: 'noopener noreferrer' }, alt || 'Image on the web');
+  if (!T.IMAGE.test(src)) return wiki(src);
+  const img = h('img', { alt: alt || T.title(src).replace(/\.\w+$/, ''), width: /^\d+/.test(size || '') ? parseInt(size) : null }), box = h('span', { class: 'pic' }, img);
+  img.onload = () => ready?.();
+  S.image(src, from).then(u => { if (u) img.src = u; else box.replaceChildren(h('span', { class: 'dim small' }, 'Image not found: ' + src)); }, () => box.replaceChildren(h('span', { class: 'dim small' }, 'Image not downloaded yet: ' + src)));
+  return box;
+}
+export const follow = raw => { const n = raw.split('|')[0].split('#')[0].trim(), p = target(raw, here()); if (p) go(p); else if (n) create(n); };
 export function create(name, text) {
   const c = T.cleanPath(name); if (!c) return;
   const p = S.paths().find(x => x.toLowerCase() === c.toLowerCase() + '.md') || c + '.md';
   if (S.read(p) === undefined) { S.write(p, text ?? `# ${T.title(p)}\n\n`); reading = false; }
   go(p);
 }
-export const wiki = raw => { const [target, label] = raw.split('|'), p = T.resolve(target.split('#')[0].trim(), S.paths()); return h('a', { href: p ? href(p) : '#', class: 'wiki' + (p ? '' : ' missing'), onclick: e => { e.preventDefault(); follow(raw); } }, label || target); };
+export const wiki = raw => { const [to, label] = raw.split('|'), self = to[0] === '#', p = self ? here() : target(raw, here()); return h('a', { href: p ? href(p) : '#', class: 'wiki' + (p ? '' : ' missing'), onclick: e => { e.preventDefault(); if (!self) follow(raw); } }, label || to); };
 const tagLink = t => h('button', { class: 'tag', onclick: () => findTag(t) }, t);
 const findTag = t => { query = t + ' '; location.hash === '#notes' ? redraw() : location.hash = 'notes'; if (wide.matches) redraw(); };
 
@@ -57,7 +69,7 @@ function results(q) {
 }
 export function row(p, q) {
   let s = plain(info(p).text); const at = q ? s.toLowerCase().indexOf(q) : -1; if (at > 30) s = '…' + s.slice(at - 20);
-  return h('a', { class: 'note', href: href(p) }, h('b', null, label(p)), h('span', null, s.slice(0, 140) || 'Empty'));
+  return h('a', { class: 'note', href: href(p) }, h('b', null, label(p)), h('span', null, (p.includes('/') && !DAILY.test(p) ? p.slice(0, p.lastIndexOf('/')) + ' · ' : '') + (s.slice(0, 140) || 'Empty')));
 }
 function side() {
   const body = h('div', { id: 'found' }), tags = allTags();
@@ -77,7 +89,7 @@ wide.addEventListener('change', () => { close(); redraw(); });
 export function close() { if (!cur) return; cur.view?.destroy(); S.held.delete(cur.path); cur = null; document.body.classList.remove('typing'); S.later(300); }
 
 function below(path) {
-  const back = list().filter(p => p !== path && info(p).links.some(l => T.resolve(l, S.paths()) === path)), words = (plain(S.read(path) || '').match(/\S+/g) || []).length;
+  const back = list().filter(p => p !== path && info(p).links.some(l => T.resolve(l, S.paths(), p) === path)), words = (plain(S.read(path) || '').match(/\S+/g) || []).length;
   return [back.length > 0 && [h('h3', null, 'Linked from'), back.map(p => row(p))], h('p', { class: 'dim small gap' }, `${words} ${words === 1 ? 'word' : 'words'}`)];
 }
 function rename(path, to) {
@@ -86,9 +98,9 @@ function rename(path, to) {
   if (S.paths().some(p => p !== path && p.toLowerCase() === next.toLowerCase())) return 'A note with that name already exists.';
   const all = S.paths(), text = S.read(path);
   const shortName = all.some(p => p !== path && T.title(p).toLowerCase() === T.title(next).toLowerCase()) ? c : T.title(next);
-  const fix = t => T.renameLinks(t, l => T.resolve(l, all) === path, shortName);
-  for (const p of all) if (p !== path && T.links(S.read(p)).length) S.write(p, fix(S.read(p)));
-  close(); S.write(next, fix(text)); S.remove(path); location.replace(href(next));
+  const fix = (t, from) => T.renameLinks(t, l => T.resolve(l, all, from) === path, shortName);
+  for (const p of all) if (p !== path && T.links(S.read(p)).length) S.write(p, fix(S.read(p), p));
+  close(); S.write(next, fix(text, path)); S.remove(path); location.replace(href(next));
 }
 export function notePage(path) {
   close();
@@ -101,13 +113,13 @@ export function notePage(path) {
   cur.foot = foot;
   const sure = e => { const b = e.currentTarget; if (b.dataset.sure) { close(); S.remove(path); location.replace('#notes'); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete note'; }, 4000); } };
   menu.append(h('form', { onsubmit: e => { e.preventDefault(); msg.textContent = rename(path, e.target.elements[0].value) || ''; } }, h('label', { for: 'rename' }, 'Name and folder'), h('div', { class: 'row' }, h('input', { id: 'rename', value: path.replace(/\.md$/i, ''), autocomplete: 'off', autocapitalize: 'off' }), h('button', { class: 'go' }, 'Rename')), msg), h('button', { class: 'danger', onclick: sure }, 'Delete note'));
-  if (reading) body.append(md(text, { wiki, tag: tagLink, toggle: (n, raw) => S.write(path, T.toggleLine(S.read(path), n, raw)) }));
+  if (reading) body.append(md(text, { wiki, embed: picture, tag: tagLink, toggle: (n, raw) => S.write(path, T.toggleLine(S.read(path), n, raw)) }));
   else {
     const slot = h('div', { class: 'cm' });
     body.append(slot);
     cur.view = makeEditor(slot, { text,
       notes: () => { const all = list(), seen = new Map(); for (const p of all) { const t = T.title(p).toLowerCase(); seen.set(t, (seen.get(t) || 0) + 1); } return all.filter(p => p !== path).map(p => ({ label: seen.get(T.title(p).toLowerCase()) > 1 ? p.replace(/\.md$/i, '') : T.title(p), detail: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '' })); },
-      tags: () => allTags().map(x => x[0]), exists: l => !!T.resolve(l.split('|')[0].split('#')[0].trim(), S.paths()),
+      tags: () => allTags().map(x => x[0]), exists: l => l[0] === '#' || !!target(l, path), picture,
       change: t => S.write(path, t, 6000), go: follow, tag: findTag,
       focus: on => { document.body.classList.toggle('typing', on); if (on) menu.hidden = true; } });
     const dom = cur.view.contentDOM, me = path;
@@ -135,8 +147,10 @@ export const views = {
   new: name => split(h('div', { class: 'page' }, h('h2', null, 'New note'), h('p', { class: 'dim' }, 'Use a slash for a folder, like maths/graphs.'),
     h('form', { class: 'add', onsubmit: e => { e.preventDefault(); create(e.target.elements[0].value); } }, h('input', { id: 'newname', placeholder: 'Name', 'aria-label': 'Note name', value: name, autocomplete: 'off' }), h('button', { class: 'go' }, 'Create')), h('div', { class: 'row gap' }, h('button', { onclick: () => location.hash = 'notes' }, 'Cancel')))),
   graph() {
-    const all = list(), seen = new Set(), edges = [];
-    for (const p of all) for (const l of info(p).links) { const q = T.resolve(l, all), k = [p, q].sort().join('\n'); if (q && q !== p && !seen.has(k)) { seen.add(k); edges.push([p, q]); } }
-    return split(h('div', { class: 'graphbox' }, h('div', { class: 'bar' }, h('h2', null, 'Graph'), h('button', { onclick: () => location.hash = 'notes' }, 'Close')), h('p', { class: 'dim small' }, edges.length ? 'Tap a dot to open it.' : 'Link notes with [[ ]] and lines appear here.'), graph(all.map(p => ({ id: p, label: label(p), daily: p.startsWith('daily/') })), edges, go)));
+    const all = list(), seen = new Set(), edges = [], names = new Map();
+    for (const p of all) { const t = T.title(p).toLowerCase(); names.set(t, (names.get(t) || 0) + 1); }
+    const twice = p => names.get(T.title(p).toLowerCase()) > 1 && p.includes('/');
+    for (const p of all) for (const l of info(p).links) { const q = T.resolve(l, all, p), k = [p, q].sort().join('\n'); if (q && q !== p && !seen.has(k)) { seen.add(k); edges.push([p, q]); } }
+    return split(h('div', { class: 'graphbox' }, h('div', { class: 'bar' }, h('h2', null, 'Graph'), h('button', { onclick: () => location.hash = 'notes' }, 'Close')), h('p', { class: 'dim small' }, edges.length ? 'Tap a dot to open it.' : 'Link notes with [[ ]] and lines appear here.'), graph(all.map(p => ({ id: p, label: twice(p) ? p.split('/').slice(-2).join('/').replace(/\.md$/i, '') : label(p), daily: p.startsWith('daily/') })), edges, go)));
   },
 };
