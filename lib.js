@@ -6,6 +6,7 @@ export const dailyPath = (d = new Date()) => `daily/${dayKey(d)}.md`;
 export const longDate = (d = new Date()) =>
   `${d.toLocaleDateString('en-GB', { weekday: 'long' })}, ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'long' })} ${d.getFullYear()}`;
 export const daysAgo = n => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - n); };
+export const fromKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 export const title = path => path.split('/').pop().replace(/\.md$/i, '');
 
 // ---------- three-way merge, by line ----------
@@ -84,6 +85,41 @@ export function addToSection(text, heading, line) {
   if (end < L.length) add.push('');
   L.splice(k, end - k, ...add);
   return L.join('\n') + '\n';
+}
+
+// Time blocks: "- [ ] 09:00-10:30 Title" lines under one heading of a daily note. Times are minutes after midnight.
+export const clock = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+export const mins = s => { const [a, b] = s.split(':').map(Number); return a * 60 + b; };
+export const blockLine = b => `- [${b.done ? 'x' : ' '}] ${clock(b.start)}-${clock(b.end)} ${b.title}`;
+const BLOCK = /^[-*] (?:\[([ xX])\] )?(\d{1,2}:[0-5]\d) ?[-–] ?(\d{1,2}:[0-5]\d) (.+)$/;
+function section(L, heading) {
+  const s = L.findIndex(l => l.trim().toLowerCase() === `## ${heading}`.toLowerCase()); if (s < 0) return null;
+  const e = L.findIndex((l, i) => i > s && /^#{1,2} /.test(l)); return [s, e < 0 ? L.length : e];
+}
+export function blocks(text, heading) {
+  const L = (text || '').split('\n'), r = section(L, heading), out = []; if (!r) return out;
+  for (let n = r[0] + 1; n < r[1]; n++) {
+    const m = L[n].match(BLOCK); if (!m) continue;
+    const start = mins(m[2]), end = mins(m[3]) || 1440;
+    if (start < end && end <= 1440) out.push({ line: n, raw: L[n], done: !!m[1] && m[1] !== ' ', start, end, title: m[4].trim() });
+  }
+  return out.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+// Overlapping blocks sit side by side: each gets a lane, and how many lanes its group needs.
+export function lanes(list) {
+  let group = [], ends = [], last = -1; const flush = () => { for (const b of group) b.lanes = ends.length; group = []; ends = []; };
+  for (const b of list) {
+    if (b.start >= last) flush();
+    let i = ends.findIndex(e => e <= b.start); if (i < 0) i = ends.length;
+    ends[i] = b.end; b.lane = i; group.push(b); last = Math.max(last, b.end);
+  }
+  flush(); return list;
+}
+export const replaceLine = (text, raw, line) => { const L = text.split('\n'), n = L.indexOf(raw); if (n >= 0) L.splice(n, 1, ...(line === null ? [] : [line])); return L.join('\n'); };
+// Keep block lines in time order, leaving any other lines where they are.
+export function sortBlocks(text, heading) {
+  const L = text.split('\n'), list = blocks(text, heading), at = list.map(b => b.line).sort((a, b) => a - b);
+  at.forEach((n, i) => L[n] = list[i].raw); return L.join('\n');
 }
 
 const ITEM = /^[-*] \[([ xX])\] (.+)$/;

@@ -1,6 +1,6 @@
 import * as S from './store.js';
 import * as T from './lib.js';
-import { h, render as md, inline } from './md.js';
+import { h, inline } from './md.js';
 import * as N from './notes.js';
 const { wiki } = N;
 
@@ -10,9 +10,8 @@ let connecting = false;
 const edit = (path, start) => { if (S.read(path) === undefined) S.write(path, start); location.hash = N.href(path); };
 
 // ---------- actions ----------
-const today = () => S.read(T.dailyPath()) ?? T.newDaily();
-const log = text => { const d = new Date(); S.write(T.dailyPath(), T.addToSection(today(), 'Log', `- ${T.pad(d.getHours())}:${T.pad(d.getMinutes())} ${text}`)); };
-const flip = t => S.write(T.dailyPath(), T.didGoal(today(), t) ? T.undoGoal(today(), t) : T.addToSection(today(), 'Goals', `- [x] ${t}`));
+const dayText = d => S.read(T.dailyPath(d)) ?? T.newDaily(d);
+const flip = (t, d = new Date()) => S.write(T.dailyPath(d), T.didGoal(dayText(d), t) ? T.undoGoal(dayText(d), t) : T.addToSection(dayText(d), 'Goals', `- [x] ${t}`));
 const tick = (path, it) => S.write(path, T.toggleLine(S.read(path) ?? '', it.line, it.raw));
 const live = path => T.items(S.read(path)).filter(i => !i.done);
 
@@ -21,23 +20,68 @@ const form = (id, hint, go, button = 'Add') => h('form', { class: 'add', onsubmi
 const none = t => h('p', { class: 'dim' }, S.files.size || state.lastSync ? t : 'Getting your notes');
 const notes = it => it.notes.map(n => h('p', { class: 'dim small' }, inline(n, wiki)));
 
+// ---------- time blocks ----------
+const BLOCKS = 'Blocks', HOUR = 60;                  // HOUR: pixels per hour, same as .timeline in style.css
+let day = T.dayKey(), pick = day, tlTop = null;      // tlTop: where the timeline is scrolled to; null picks a good place
+const choose = key => { pick = key; tlTop = null; draw(); };
+const svg = path => { const s = h('span', { class: 'ico', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>`; return s; };
+function dayBar(d, isToday) {
+  const move = n => choose(T.dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)));
+  const add = () => { const n = new Date(), s = isToday ? Math.min(Math.ceil((n.getHours() * 60 + n.getMinutes()) / 30) * 30, 1410) : 540; blockForm(d, { start: s, end: Math.min(s + 60, 1440) }); };
+  return h('div', { class: 'daybar' }, h('h2', null, d.toLocaleDateString('en-GB', { weekday: 'long' }), h('small', null, d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }))),
+    !isToday && h('button', { id: 'totoday', onclick: () => choose(T.dayKey()) }, 'Today'),
+    h('button', { id: 'prevday', class: 'arrow', 'aria-label': 'Previous day', onclick: () => move(-1) }, svg('M15 5l-7 7 7 7')),
+    h('button', { id: 'nextday', class: 'arrow', 'aria-label': 'Next day', onclick: () => move(1) }, svg('M9 5l7 7-7 7')),
+    h('button', { id: 'addblock', class: 'go plus', 'aria-label': 'Add a block', title: 'Add a block', onclick: add }, svg('M12 5v14M5 12h14')));
+}
+function timeline(d, isToday) {
+  const list = T.lanes(T.blocks(S.read(T.dailyPath(d)), BLOCKS)), n = new Date(), mins = n.getHours() * 60 + n.getMinutes(), px = m => m * HOUR / 60 + 'px';
+  let from = null;
+  const at = e => Math.max(0, Math.min(1439, (e.clientY - grid.getBoundingClientRect().top) / HOUR * 60)), ghost = h('div', { class: 'ghost', hidden: true });
+  const range = (a, b) => { const s = Math.floor(Math.min(a, b) / 15) * 15; return { start: s, end: Math.min(1440, Math.max(s + 15, Math.ceil(Math.max(a, b) / 15) * 15)) }; };
+  const grid = h('div', { class: 'grid',
+    onpointerdown: e => { from = e.pointerType === 'mouse' && e.button === 0 && e.target === grid ? at(e) : null; },
+    onpointermove: e => { if (from === null || !(e.buttons & 1) || Math.abs(at(e) - from) < 12) return; const r = range(from, at(e)); ghost.hidden = false; ghost.style.top = px(r.start); ghost.style.height = px(r.end - r.start); ghost.textContent = T.clock(r.start) + ' to ' + T.clock(r.end); },
+    onclick: e => {
+      const a = from, b = at(e); from = null; ghost.hidden = true; if (e.target !== grid) return;
+      if (a !== null && Math.abs(b - a) >= 12) return blockForm(d, range(a, b));
+      const s = Math.floor(b / 30) * 30; blockForm(d, { start: s, end: Math.min(s + 60, 1440) });
+    } }, ghost,
+    list.map(b => {
+      const e = h('button', { id: 'block' + b.line, class: 'block' + (b.done ? ' done' : '') + (b.end - b.start < 45 ? ' short' : '') + (isToday && !b.done && b.start <= mins && mins < b.end ? ' current' : ''), onclick: () => blockForm(d, b) },
+        h('b', null, b.title), h('span', null, `${T.clock(b.start)} to ${T.clock(b.end)}${b.done ? ', done' : ''}`));
+      e.style.cssText = `top:${px(b.start)};height:${Math.max(22, (b.end - b.start) * HOUR / 60 - 2)}px;left:${b.lane / b.lanes * 100}%;width:calc(${100 / b.lanes}% - 3px)`; return e;
+    }));
+  if (isToday) { const l = h('div', { class: 'nowline', 'aria-hidden': 'true' }); l.style.top = px(mins); grid.append(l); }
+  const hours = h('div', { class: 'hours', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => h('span', null, i ? T.clock(i * 60) : '')));
+  const box = h('div', { id: 'timeline', class: 'timeline', role: 'group', tabindex: '0', 'aria-label': 'Time blocks', onscroll: () => { if (box.isConnected) tlTop = box.scrollTop; } }, hours, grid);
+  box.start = Math.max(0, ((isToday ? mins : list[0]?.start ?? 480) - 60) * HOUR / 60);
+  return box;
+}
+// A dialog sits outside the page, so a sync redrawing the page never disturbs what is being typed.
+function blockForm(d, b) {
+  const path = T.dailyPath(d), field = (label, props) => { const i = h('input', props); return [i, h('label', { class: 'field' }, label, i)]; };
+  const [name, nameL] = field('What', { value: b.title || '', required: true, autocomplete: 'off', list: 'blockideas', placeholder: 'Deep work, reading, gym', enterkeyhint: 'done' });
+  const [from, fromL] = field('From', { type: 'time', value: T.clock(b.start), required: true }), [to, toL] = field('To', { type: 'time', value: T.clock(b.end % 1440), required: true });
+  const msg = h('p', { class: 'warn', role: 'alert' }), close = () => box.close();
+  // Change this block's own line, wherever it is now. If it was removed elsewhere, put it back.
+  const save = line => { const t = dayText(d); S.write(path, b.raw && t.split('\n').includes(b.raw) ? T.replaceLine(t, b.raw, line) : line === null ? t : T.sortBlocks(T.addToSection(t, BLOCKS, line), BLOCKS)); close(); };
+  const box = h('dialog', { class: 'sheet', 'aria-label': b.raw ? 'Edit block' : 'New block', onclose: () => box.remove(), onclick: e => { if (e.target === box) close(); } },
+    h('form', { onsubmit: e => {
+      e.preventDefault(); const s = T.mins(from.value), f = T.mins(to.value) || 1440, t = name.value.trim();
+      if (!t) return msg.textContent = 'Give the block a name.';
+      if (f <= s) return msg.textContent = 'The end has to be after the start.';
+      save(T.blockLine({ start: s, end: f, title: t, done: b.done }));
+    } }, h('h3', null, b.raw ? 'Edit block' : 'New block'), nameL, h('datalist', { id: 'blockideas' }, [...live(GOALS), ...live(OPEN)].map(i => h('option', { value: i.title }))),
+      h('div', { class: 'times' }, fromL, toL), msg,
+      h('div', { class: 'row gap' }, h('button', { class: 'go' }, 'Save'), b.raw && h('button', { type: 'button', onclick: () => save(T.blockLine({ ...b, done: !b.done })) }, b.done ? 'Not done' : 'Mark done'),
+        b.raw && h('button', { type: 'button', class: 'danger', onclick: () => save(null) }, 'Delete'), h('button', { type: 'button', onclick: close }, 'Cancel'))));
+  document.body.append(box); box.showModal(); if (!b.raw) name.focus();
+}
+
 // ---------- tabs ----------
 const views = {
-  today() {
-    const open = live(OPEN), left = live(GOALS).filter(g => !T.didGoal(S.read(T.dailyPath()), g.title)), text = S.read(T.dailyPath());
-    return [
-      h('h2', null, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })),
-      h('div', { class: 'capture' }, h('label', { for: 'capture' }, 'What’s happening?'), form('capture', 'Add to today’s note', log)),
-      h('h3', null, 'Open items'),
-      open.length ? open.map(i => h('div', { class: 'item' }, h('button', { class: 'tick', 'aria-label': 'Mark done: ' + i.title, onclick: () => tick(OPEN, i) }), h('div', null, h('b', null, inline(i.title, wiki)), notes(i)))) : none('All clear.'),
-      form('newopen', 'Add an open item', v => S.write(OPEN, T.addItem(S.read(OPEN), 'Open items', v))),
-      h('h3', null, 'Goals not touched today'),
-      left.length ? left.map(g => h('div', { class: 'item' }, h('div', null, h('b', null, g.title)), h('button', { onclick: () => flip(g.title) }, 'Did it'))) : none(live(GOALS).length ? 'You moved every goal today.' : 'No goals yet.'),
-      h('h3', null, 'Today’s note'),
-      text ? md(text.replace(/^# .*\n+/, ''), { wiki, toggle: (n, raw) => { const t = S.read(T.dailyPath()); S.write(T.dailyPath(), T.toggleLine(t, n + t.split('\n').length - t.replace(/^# .*\n+/, '').split('\n').length, raw)); } }) : none('Nothing written yet.'),
-      h('div', { class: 'row gap' }, h('button', { onclick: () => edit(T.dailyPath(), T.newDaily()) }, 'Edit today’s note')),
-    ];
-  },
+  today() { const d = T.fromKey(pick), isToday = pick === T.dayKey(); return [dayBar(d, isToday), timeline(d, isToday)]; },
   feed() {
     const f = T.groups(S.read('feed.md'));
     return [h('h2', null, 'Feed'), f.updated && h('p', { class: 'dim' }, 'Updated ' + f.updated),
@@ -59,7 +103,7 @@ const views = {
     const f = T.groups(S.read('ideas.md')), list = f.list.flatMap(g => g.items), have = new Set(T.items(S.read(OPEN)).map(i => i.title));
     return [h('h2', null, 'Ideas'), f.updated && h('p', { class: 'dim' }, 'Updated ' + f.updated),
       list.length ? list.map(i => h('div', { class: 'item' }, h('div', null, h('b', null, i.title), h('p', { class: 'dim' }, i.why),
-        h('div', { class: 'row gap' }, h('button', { disabled: have.has(i.title), onclick: () => S.write(OPEN, T.addItem(S.read(OPEN), 'Open items', i.title)) }, have.has(i.title) ? 'Added' : 'Add to Today'),
+        h('div', { class: 'row gap' }, h('button', { disabled: have.has(i.title), onclick: () => S.write(OPEN, T.addItem(S.read(OPEN), 'Open items', i.title)) }, have.has(i.title) ? 'Added' : 'Add to open items'),
           h('button', { onclick: e => navigator.clipboard.writeText(`Help me start this: ${i.title}. ${i.why}`).then(() => e.target.textContent = 'Copied', () => e.target.textContent = 'Could not copy') }, 'Copy for Claude'))))) : h('div', { class: 'gap' }, none('Nothing here yet. Claude fills this in.'))];
   },
   ...N.views,
@@ -121,6 +165,8 @@ function draw(force) {
   for (const [k, v] of Object.entries(keep)) if ($(k)) $(k).value = v;
   if (focus && $(focus[0])) { const e = $(focus[0]); e.focus({ preventScroll: true }); try { e.setSelectionRange(focus[1], focus[2]); } catch {} }
   main.scrollTop = same ? y : 0; shown = id;
+  if (!same) tlTop = null;
+  const tl = $('timeline'); if (tl) tl.scrollTop = tlTop ?? tl.start;
   const tab = N.views[name] ? 'notes' : name;
   $('tabs').querySelectorAll('a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
@@ -134,8 +180,7 @@ const vv = visualViewport, fit = () => { const up = vv.height < innerHeight - 80
 vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
 addEventListener('online', () => S.sync());
 addEventListener('offline', () => { state.status = 'offline'; top(); });
-let day = T.dayKey();
-const wake = () => { if (document.hidden) return; if (day !== T.dayKey()) { day = T.dayKey(); draw(); } S.sync(); };
+const wake = () => { if (document.hidden) return; if (day !== T.dayKey()) { const was = day; day = T.dayKey(); if (pick === was) choose(day); else draw(); } S.sync(); };
 document.addEventListener('visibilitychange', wake);
 setInterval(wake, 60000);
 $('status').onclick = () => S.sync();
