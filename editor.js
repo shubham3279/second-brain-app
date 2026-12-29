@@ -55,6 +55,14 @@ function decorate(view) {
   const lines = (a, b, c) => { for (let p = a; p <= b;) { const l = doc.lineAt(p); out.push(line(c).range(l.from)); p = l.to + 1; } };
   const head = propsEnd(doc.sliceString(0, 5000));
   if (head && touches(state, 0, head)) lines(0, head, 'cm-props');
+  // Numbered subsections (## 2.1 Name) and everything under them sit one step in, up to the next section or divider.
+  let depth = 0;
+  for (let n = tree.topNode.firstChild; n && n.from <= view.viewport.to; n = n.nextSibling) {
+    const m = n.name.match(/^ATXHeading(\d)/);
+    if (m) { const s = doc.sliceString(n.from, n.to).match(/^#+\s+\d+((?:\.\d+)+)/); if (s) depth = Math.min(s[1].split('.').length - 1, 2); else if (m[1] < 3) depth = 0; }
+    else if (n.name === 'HorizontalRule') depth = 0;
+    if (depth && n.to >= view.viewport.from) lines(n.from, n.to, 'cm-in' + depth);
+  }
   for (const { from, to } of view.visibleRanges) {
     tree.iterate({ from, to, enter(n) {
       if (head && n.from < head) return n.to > head;
