@@ -64,7 +64,11 @@ function decorate(view) {
       else if (N === 'HeaderMark' && /^ATX/.test(up.name)) { if (!nearLine(n.from)) out.push(hide.range(n.from, Math.min(n.to + 1, doc.lineAt(n.from).to))); }
       else if (N === 'EmphasisMark' || N === 'StrikethroughMark' || (N === 'CodeMark' && up.name === 'InlineCode')) { if (!near(up.from, up.to)) out.push(hide.range(n.from, n.to)); }
       else if (N === 'InlineCode') out.push(mark('cm-icode').range(n.from, n.to));
-      else if (N === 'FencedCode') lines(n.from, n.to, 'cm-code');
+      else if (N === 'FencedCode') {
+        lines(n.from, n.to, 'cm-code');
+        // <placeholders> in syntax templates, but not #include <x>, template <x> or vector<int>
+        for (const m of doc.sliceString(n.from, n.to).matchAll(/(?<!\w|include[ \t]*|template[ \t]*)<[a-z][\w -]*>/gi)) out.push(mark('cm-slot').range(n.from + m.index, n.from + m.index + m[0].length));
+      }
       else if (N === 'Blockquote') lines(n.from, n.to, 'cm-quote');
       else if (N === 'QuoteMark') { if (!nearLine(n.from)) out.push(hide.range(n.from, n.to + (doc.sliceString(n.to, n.to + 1) === ' '))); }
       else if (N === 'HorizontalRule') { if (!nearLine(n.from)) out.push(Decoration.replace({ widget: new Rule() }).range(n.from, n.to)); }
