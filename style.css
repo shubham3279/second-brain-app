@@ -68,6 +68,8 @@ form.add{display:flex;gap:8px;margin-top:14px}form.add input{flex:1}
 .md blockquote{border-left:3px solid var(--line);padding-left:14px;color:var(--dim)}.md hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 .md .scroll{overflow-x:auto}.md table{border-collapse:collapse;font-size:15px}.md th,.md td{border-bottom:1px solid var(--line);padding:7px 14px 7px 0;text-align:left;vertical-align:top}
 .md .missing{color:var(--dim)}
+.md .in1{margin-left:22px}.md .in2{margin-left:44px}
+.k-key{color:var(--c1)}.k-str{color:var(--c2)}.k-num{color:var(--c3)}.k-type{color:var(--c4)}.k-com{color:var(--dim);font-style:italic}
 .field{display:block;margin-top:16px;font-weight:600}.field input{margin-top:6px;font-weight:400}
 ol.steps{padding-left:22px;margin:14px 0}ol.steps li{margin:6px 0}
 
