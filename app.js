@@ -181,9 +181,19 @@ vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
 addEventListener('online', () => S.sync());
 addEventListener('offline', () => { state.status = 'offline'; top(); });
 const wake = () => { if (document.hidden) return; if (day !== T.dayKey()) { const was = day; day = T.dayKey(); if (pick === was) choose(day); else draw(); } S.sync(); };
-document.addEventListener('visibilitychange', wake);
+document.addEventListener('visibilitychange', () => { wake(); update(); });
 setInterval(wake, 60000);
 $('status').onclick = () => S.sync();
 
 S.open().then(() => { draw(); S.sync(); }, () => { $('main').replaceChildren(h('section', null, h('h2', null, 'Can’t open storage'), h('p', null, 'This browser is blocking storage for this page. Turn off private browsing and try again.'))); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// New versions: look for one whenever the app comes to the front, then reload into it once nothing is being typed.
+let worker = null, stale = false;
+const busy = () => !document.hidden && (document.querySelector('dialog') || document.activeElement?.matches('input, textarea, [contenteditable=true]'));
+const swap = () => { if (stale && !busy()) { stale = false; location.reload(); } };
+function update() { swap(); if (!document.hidden) worker?.update().catch(() => {}); }
+if ('serviceWorker' in navigator) {
+  const old = navigator.serviceWorker.controller;      // none on the very first visit, when the page is already the newest
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (old) { stale = true; swap(); } });
+  navigator.serviceWorker.register('sw.js').then(r => worker = r, () => {});
+  setInterval(swap, 5000);
+}
