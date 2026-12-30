@@ -88,9 +88,11 @@ export function addToSection(text, heading, line) {
 }
 
 // Time blocks: "- [ ] 09:00-10:30 Title" lines under one heading of a daily note. Times are minutes after midnight.
+// A reminder goes at the end of the line: "(remind at start)" or "(remind 10 min before)". remind is those minutes, or null for none.
 export const clock = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 export const mins = s => { const [a, b] = s.split(':').map(Number); return a * 60 + b; };
-export const blockLine = b => `- [${b.done ? 'x' : ' '}] ${clock(b.start)}-${clock(b.end)} ${b.title}`;
+export const blockLine = b => `- [${b.done ? 'x' : ' '}] ${clock(b.start)}-${clock(b.end)} ${b.title}${b.remind == null ? '' : b.remind ? ` (remind ${b.remind} min before)` : ' (remind at start)'}`;
+const REMIND = /\s*\(remind (?:at start|(\d{1,4}) min before)\)$/i;
 const BLOCK = /^[-*] (?:\[([ xX])\] )?(\d{1,2}:[0-5]\d) ?[-–] ?(\d{1,2}:[0-5]\d) (.+)$/;
 function section(L, heading) {
   const s = L.findIndex(l => l.trim().toLowerCase() === `## ${heading}`.toLowerCase()); if (s < 0) return null;
@@ -101,9 +103,19 @@ export function blocks(text, heading) {
   for (let n = r[0] + 1; n < r[1]; n++) {
     const m = L[n].match(BLOCK); if (!m) continue;
     const start = mins(m[2]), end = mins(m[3]) || 1440;
-    if (start < end && end <= 1440) out.push({ line: n, raw: L[n], done: !!m[1] && m[1] !== ' ', start, end, title: m[4].trim() });
+    const t = m[4].trim(), r = t.match(REMIND);
+    if (start < end && end <= 1440) out.push({ line: n, raw: L[n], done: !!m[1] && m[1] !== ' ', start, end, title: r ? t.slice(0, r.index) || 'Block' : t, remind: r ? +(r[1] || 0) : null });
   }
   return out.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+// Reminders to show now: due in the last few minutes, or for a block that has not ended. text(day) gives a day's note.
+export function due(text, heading, now = new Date()) {
+  const out = [], today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  for (const n of [0, 1]) {                            // tomorrow too: a reminder can fall before midnight
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + n), at = m => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
+    for (const b of blocks(text(d), heading)) if (b.remind != null && !b.done && at(b.start - b.remind) <= now && now < at(b.end)) out.push({ ...b, key: `${dayKey(d)} ${b.start} ${b.remind} ${b.title}`, at: at(b.start) });
+  }
+  return out;
 }
 // Overlapping blocks sit side by side: each gets a lane, and how many lanes its group needs.
 export function lanes(list) {
@@ -162,30 +174,46 @@ export function takeItem(text, it) {
 
 // ---------- planner ----------
 
-// A period is a level and its first month, counted in months from year 0. Each has one file, plans/<key>.md.
-export const LEVELS = ['five', 'year', 'quarter', 'month'];
-const SPAN = { five: 60, year: 12, quarter: 3, month: 1 }, FIRST = 2027 * 12;   // five-year plans run 2027-2031, 2032-2036 and so on
-const month = m => new Date(2000, m, 1).toLocaleDateString('en-GB', { month: 'long' });
+// A period is a level and where it starts, counted in months from year 0, or for a week in weeks from 3 January 2000.
+// Each has one file, plans/<key>.md. Weeks run Monday to Sunday and belong to the month and year their Thursday is in.
+export const LEVELS = ['five', 'year', 'quarter', 'month', 'week'];
+const SPAN = { five: 60, year: 12, quarter: 3, month: 1, week: 1 }, FIRST = 2027 * 12;   // five-year plans run 2027-2031, 2032-2036 and so on
+const month = (m, style = 'long') => new Date(2000, m, 1).toLocaleDateString('en-GB', { month: style }).slice(0, style === 'short' ? 3 : 20);
+const weekDay = (w, n) => new Date(2000, 0, 3 + w * 7 + n), monthNo = d => d.getFullYear() * 12 + d.getMonth();
+const days = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5, weekNo = d => Math.floor((days(d) - days(new Date(2000, 0, 3))) / 7);
+const firstWeek = m => { const w = weekNo(new Date(Math.floor(m / 12), m % 12, 1)); return monthNo(weekDay(w, 3)) === m ? w : w + 1; };
+function week(w) {
+  const a = weekDay(w, 0), t = weekDay(w, 3), b = weekDay(w, 6), y = t.getFullYear(), n = Math.floor((days(t) - days(new Date(y, 0, 1))) / 7) + 1, key = `${y}-W${pad(n)}`;
+  const end = `${b.getDate()} ${month(b.getMonth(), 'short')}`, name = a.getMonth() === b.getMonth() ? `${a.getDate()}–${end}` : `${a.getDate()} ${month(a.getMonth(), 'short')} – ${end}`;
+  return { level: 'week', start: w, span: 1, key, name, sub: `Week ${n}, ${y}`, full: name, head: `Week ${n}, ${y} (${name})`, path: `plans/${key}.md` };
+}
 export function period(level, at) {
+  if (level === 'week') return week(at);
   const span = SPAN[level], off = level === 'five' ? FIRST % span : 0, start = Math.floor((at - off) / span) * span + off;
   const y = Math.floor(start / 12), m = start % 12, q = `Q${m / 3 + 1}`;
   const [key, name, sub] = { five: () => [`${y}-${y + 4}`, `${y}–${y + 4}`, 'Five years'], year: () => [`${y}`, `${y}`, 'Year'],
     quarter: () => [`${y}-${q}`, `${q} ${y}`, `${month(m)} to ${month(m + 2)}`], month: () => [`${y}-${pad(m + 1)}`, month(m), `${y}`] }[level]();
-  return { level, start, span, key, name, sub, full: level === 'month' ? `${name} ${y}` : name, path: `plans/${key}.md` };
+  const full = level === 'month' ? `${name} ${y}` : name;
+  return { level, start, span, key, name, sub, full, head: full, path: `plans/${key}.md` };
 }
 export function parsePeriod(key) {
-  const m = key.match(/^(\d{4})(?:-(?:(\d{4})|Q([1-4])|(0[1-9]|1[0-2])))?$/); if (!m) return null;
-  const p = period(m[2] ? 'five' : m[3] ? 'quarter' : m[4] ? 'month' : 'year', m[1] * 12 + (m[3] ? (m[3] - 1) * 3 : m[4] ? m[4] - 1 : 0));
+  const m = key.match(/^(\d{4})(?:-(?:(\d{4})|Q([1-4])|(0[1-9]|1[0-2])|W(\d\d)))?$/); if (!m) return null;
+  const p = m[5] ? week(firstWeek(m[1] * 12) + +m[5] - 1) : period(m[2] ? 'five' : m[3] ? 'quarter' : m[4] ? 'month' : 'year', m[1] * 12 + (m[3] ? (m[3] - 1) * 3 : m[4] ? m[4] - 1 : 0));
   return p.key === key ? p : null;
 }
-export const thisPeriod = (level, d = new Date()) => { const at = d.getFullYear() * 12 + d.getMonth(); return period(level, level === 'five' ? Math.max(at, FIRST) : at); };
-export const parentOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) - 1]; return l ? period(l, p.start) : null; };
-export const childrenOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) + 1]; return l ? Array.from({ length: p.span / SPAN[l] }, (_, i) => period(l, p.start + i * SPAN[l])) : []; };
+export const thisPeriod = (level, d = new Date()) => level === 'week' ? week(weekNo(d)) : period(level, level === 'five' ? Math.max(monthNo(d), FIRST) : monthNo(d));
+const inMonth = p => p.level === 'week' ? monthNo(weekDay(p.start, 3)) : p.start;
+export const parentOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) - 1]; return l ? period(l, inMonth(p)) : null; };
+export function childrenOf(p) {
+  const l = LEVELS[LEVELS.indexOf(p.level) + 1]; if (!l) return [];
+  const from = l === 'week' ? firstWeek(p.start) : p.start, to = l === 'week' ? firstWeek(p.start + 1) : p.start + p.span, out = [];
+  for (let n = from; n < to; n += SPAN[l]) out.push(period(l, n)); return out;
+}
 // The same place at another level: now if p is now, otherwise where p starts.
-export const atLevel = (p, level) => {
-  const now = thisPeriod(level), here = p.key === thisPeriod(p.level).key;
-  return here && (now.span > p.span || now.start >= p.start) ? now : period(level, p.start);
-};
+export function atLevel(p, level, d = new Date()) {
+  const here = p.key === thisPeriod(p.level, d).key, up = LEVELS.indexOf(level) <= LEVELS.indexOf(p.level);
+  return here && (up || monthNo(d) >= p.start) ? thisPeriod(level, d) : period(level, level === 'week' && p.level !== 'week' ? firstWeek(p.start) : level === 'week' ? p.start : inMonth(p));
+}
 
 const doneLine = (l, t) => { const m = l.match(/^\s*[-*] \[[xX]\] (.+)$/); return !!m && m[1].trim().toLowerCase() === t.toLowerCase(); };
 export const didGoal = (text, t) => (text || '').split('\n').some(l => doneLine(l, t));

@@ -25,6 +25,7 @@ const BLOCKS = 'Blocks', HOUR = 60;                  // HOUR: pixels per hour, s
 let day = T.dayKey(), pick = day, tlTop = null;      // tlTop: where the timeline is scrolled to; null picks a good place
 const choose = key => { pick = key; tlTop = null; draw(); };
 const svg = path => { const s = h('span', { class: 'ico', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>`; return s; };
+const bell = () => { const s = svg('M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21.5h4'); s.classList.add('bell'); s.removeAttribute('aria-hidden'); s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'Reminder on'); return s; };
 function dayBar(d, isToday) {
   const move = n => choose(T.dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)));
   const add = () => { const n = new Date(), s = isToday ? Math.min(Math.ceil((n.getHours() * 60 + n.getMinutes()) / 30) * 30, 1410) : 540; blockForm(d, { start: s, end: Math.min(s + 60, 1440) }); };
@@ -49,7 +50,7 @@ function timeline(d, isToday) {
     } }, ghost,
     list.map(b => {
       const e = h('button', { id: 'block' + b.line, class: 'block' + (b.done ? ' done' : '') + (b.end - b.start < 45 ? ' short' : '') + (isToday && !b.done && b.start <= mins && mins < b.end ? ' current' : ''), onclick: () => blockForm(d, b) },
-        h('b', null, b.title), h('span', null, `${T.clock(b.start)} to ${T.clock(b.end)}${b.done ? ', done' : ''}`));
+        h('b', null, b.title, b.remind != null && bell()), h('span', null, `${T.clock(b.start)} to ${T.clock(b.end)}${b.done ? ', done' : ''}`));
       e.style.cssText = `top:${px(b.start)};height:${Math.max(22, (b.end - b.start) * HOUR / 60 - 2)}px;left:${b.lane / b.lanes * 100}%;width:calc(${100 / b.lanes}% - 3px)`; return e;
     }));
   if (isToday) { const l = h('div', { class: 'nowline', 'aria-hidden': 'true' }); l.style.top = px(mins); grid.append(l); }
@@ -63,7 +64,13 @@ function blockForm(d, b) {
   const path = T.dailyPath(d), field = (label, props) => { const i = h('input', props); return [i, h('label', { class: 'field' }, label, i)]; };
   const [name, nameL] = field('What', { value: b.title || '', required: true, autocomplete: 'off', list: 'blockideas', placeholder: 'Deep work, reading, gym', enterkeyhint: 'done' });
   const [from, fromL] = field('From', { type: 'time', value: T.clock(b.start), required: true }), [to, toL] = field('To', { type: 'time', value: T.clock(b.end % 1440), required: true });
-  const msg = h('p', { class: 'warn', role: 'alert' }), close = () => box.close();
+  const times = [...new Set([0, 5, 10, 30, 60, ...(b.remind != null ? [b.remind] : [])])].sort((x, y) => x - y);
+  const remind = h('select', { onchange: () => { hint(); if (remind.value) askNotify().then(hint); } }, h('option', { value: '' }, 'No reminder'), times.map(n => h('option', { value: n, selected: b.remind === n }, n === 0 ? 'When it starts' : n === 60 ? '1 hour before' : `${n} minutes before`)));
+  const about = h('p', { class: 'dim small', role: 'status' }), hint = () => about.textContent = !remind.value ? '' : (!('Notification' in window) || Notification.permission === 'denied' ? 'Notifications are off for Pie here, so it will remind you inside the app.' : 'Pie has to be open on this device to remind you.') + ' For an alert when it is closed, also add it to your calendar.';
+  const calendar = () => { const s = T.mins(from.value), f = T.mins(to.value) || 1440, w = m => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m); return T.dayKey(x).replaceAll('-', '') + 'T' + T.clock(x.getHours() * 60 + x.getMinutes()).replace(':', '') + '00'; };
+    if (!name.value.trim()) return msg.textContent = 'Give the block a name.'; if (!(f > s)) return msg.textContent = 'The end has to be after the start.';
+    msg.textContent = ''; open('https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: name.value.trim(), dates: w(s) + '/' + w(f) }), '_blank', 'noopener,noreferrer'); };
+  const msg = h('p', { class: 'warn', role: 'alert' }), close = () => box.close(); hint();
   // Change this block's own line, wherever it is now. If it was removed elsewhere, put it back.
   const save = line => { const t = dayText(d); S.write(path, b.raw && t.split('\n').includes(b.raw) ? T.replaceLine(t, b.raw, line) : line === null ? t : T.sortBlocks(T.addToSection(t, BLOCKS, line), BLOCKS)); close(); };
   const box = h('dialog', { class: 'sheet', 'aria-label': b.raw ? 'Edit block' : 'New block', onclose: () => box.remove(), onclick: e => { if (e.target === box) close(); } },
@@ -71,23 +78,47 @@ function blockForm(d, b) {
       e.preventDefault(); const s = T.mins(from.value), f = T.mins(to.value) || 1440, t = name.value.trim();
       if (!t) return msg.textContent = 'Give the block a name.';
       if (f <= s) return msg.textContent = 'The end has to be after the start.';
-      save(T.blockLine({ start: s, end: f, title: t, done: b.done }));
+      save(T.blockLine({ start: s, end: f, title: t, done: b.done, remind: remind.value === '' ? null : +remind.value }));
     } }, h('h3', null, b.raw ? 'Edit block' : 'New block'), nameL, h('datalist', { id: 'blockideas' }, [...live(GOALS), ...live(OPEN)].map(i => h('option', { value: i.title }))),
-      h('div', { class: 'times' }, fromL, toL), msg,
+      h('div', { class: 'times' }, fromL, toL), h('label', { class: 'field' }, 'Remind me', remind), about, msg,
       h('div', { class: 'row gap' }, h('button', { class: 'go' }, 'Save'), b.raw && h('button', { type: 'button', onclick: () => save(T.blockLine({ ...b, done: !b.done })) }, b.done ? 'Not done' : 'Mark done'),
-        b.raw && h('button', { type: 'button', class: 'danger', onclick: () => save(null) }, 'Delete'), h('button', { type: 'button', onclick: close }, 'Cancel'))));
+        b.raw && h('button', { type: 'button', class: 'danger', onclick: () => save(null) }, 'Delete'), h('button', { type: 'button', onclick: calendar }, 'Add to Google Calendar'), h('button', { type: 'button', onclick: close }, 'Cancel'))));
   document.body.append(box); box.showModal(); if (!b.raw) name.focus();
 }
 
+// ---------- reminders ----------
+// They show while Pie is open, also in a background tab. This device remembers which it has shown.
+const askNotify = async () => { if ('Notification' in window && Notification.permission === 'default') try { await Notification.requestPermission(); } catch {} };
+const TOLD = 'pie-reminded', told = () => { try { return JSON.parse(localStorage.getItem(TOLD)) || []; } catch { return []; } };
+async function remindNow() {
+  if (!conf.key) return;
+  const seen = told(), list = T.due(d => S.read(T.dailyPath(d)), BLOCKS).filter(b => !seen.includes(b.key)); if (!list.length) return;
+  try { localStorage.setItem(TOLD, JSON.stringify([...seen, ...list.map(b => b.key)].slice(-200))); } catch {}
+  for (const b of list) {
+    const when = `${T.clock(b.start)} to ${T.clock(b.end)}`; let sent = false;
+    if ('Notification' in window && Notification.permission === 'granted') try {
+      const r = await navigator.serviceWorker?.getRegistration(), o = { body: when, tag: b.key, icon: 'icon-192.png' };
+      if (r?.active) await r.showNotification(b.title, o); else new Notification(b.title, o); sent = true;
+    } catch {}
+    if (!sent || !document.hidden) toast(b.title, when);
+  }
+}
+function toast(title, when) {
+  const e = h('div', { class: 'toast', role: 'alert' }, h('div', null, h('b', null, title), h('span', null, when)), h('button', { onclick: () => e.remove() }, 'OK'));
+  let box = $('toasts'); if (!box) document.body.append(box = h('div', { id: 'toasts' })); box.append(e);
+}
+setInterval(remindNow, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) remindNow(); });
+
 // ---------- planner ----------
-const LEVEL = { five: '5 years', year: 'Year', quarter: 'Quarter', month: 'Month' }, INSIDE = { five: 'Years', year: 'Quarters', quarter: 'Months' };
-let level = 'month';                                 // the level last looked at, for coming back to the tab
+const LEVEL = { week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year', five: '5 years' }, INSIDE = { five: 'Years', year: 'Quarters', quarter: 'Months', month: 'Weeks' };
+let level = 'week';                                  // the level last looked at, for coming back to the tab
 const planHref = p => '#planner/' + p.key;
 const score = p => { const l = T.items(S.read(p.path)); return l.length ? `${l.filter(i => i.done).length} of ${l.length} done` : ''; };
-const addPlan = (p, t) => S.write(p.path, T.addItem(S.read(p.path), p.full, t));
+const addPlan = (p, t) => S.write(p.path, T.addItem(S.read(p.path), p.head, t));
 function planBar(p) {
   const now = T.thisPeriod(p.level), to = q => location.hash = planHref(q), what = LEVEL[p.level].toLowerCase(), s = score(p);
-  return [h('div', { class: 'seg', role: 'group', 'aria-label': 'Plan for' }, T.LEVELS.map(l => h('a', { href: planHref(T.atLevel(p, l)), 'aria-current': l === p.level ? 'true' : null }, LEVEL[l]))),
+  return [h('div', { class: 'seg', role: 'group', 'aria-label': 'Plan for' }, Object.keys(LEVEL).map(l => h('a', { href: planHref(T.atLevel(p, l)), 'aria-current': l === p.level ? 'true' : null }, LEVEL[l]))),
     h('div', { class: 'daybar' }, h('h2', null, p.name, h('small', null, p.sub + (s ? ', ' + s : ''))),
       p.key !== now.key && h('button', { id: 'plannow', onclick: () => to(now) }, 'Now'),
       h('button', { id: 'prevplan', class: 'arrow', 'aria-label': 'Previous ' + what, onclick: () => to(T.period(p.level, p.start - p.span)) }, svg('M15 5l-7 7 7 7')),
@@ -96,7 +127,7 @@ function planBar(p) {
 function planForm(p, it) {
   const next = T.period(p.level, p.start + p.span), text = () => S.read(p.path) ?? '', close = () => box.close();
   const name = h('input', { value: it.title, required: true, autocomplete: 'off', enterkeyhint: 'done' });
-  const move = () => { const r = T.takeItem(text(), it); if (r) { S.write(next.path, T.addItem(S.read(next.path), next.full, it.title) + r.notes.map(n => n + '\n').join('')); S.write(p.path, r.text); } close(); };
+  const move = () => { const r = T.takeItem(text(), it); if (r) { S.write(next.path, T.addItem(S.read(next.path), next.head, it.title) + r.notes.map(n => n + '\n').join('')); S.write(p.path, r.text); } close(); };
   const box = h('dialog', { class: 'sheet', 'aria-label': 'Edit goal', onclose: () => box.remove(), onclick: e => { if (e.target === box) close(); } },
     h('form', { onsubmit: e => { e.preventDefault(); const t = name.value.trim(); if (!t) return; const r = T.renameItem(text(), it, t); if (r === null) addPlan(p, t); else S.write(p.path, r); close(); } },
       h('h3', null, 'Edit goal'), h('label', { class: 'field' }, 'Goal', name),
@@ -113,7 +144,7 @@ const views = {
     return [planBar(p),
       list.length ? list.map(i => h('div', { class: 'item plan' }, h('button', { id: 'plan' + i.line, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
         h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), notes(i)))) : none(`No goals for ${p.full} yet.`),
-      form('newplan', 'Add a goal for ' + p.full, t => addPlan(p, t)),
+      form('newplan', 'Add a goal', t => addPlan(p, t)),
       inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => h('a', { class: 'note', href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')))],
       above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];
   },
