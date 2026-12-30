@@ -124,6 +124,8 @@ function planBar(p) {
       h('button', { id: 'prevplan', class: 'arrow', 'aria-label': 'Previous ' + what, onclick: () => to(T.period(p.level, p.start - p.span)) }, svg('M15 5l-7 7 7 7')),
       h('button', { id: 'nextplan', class: 'arrow', 'aria-label': 'Next ' + what, onclick: () => to(T.period(p.level, p.start + p.span)) }, svg('M9 5l7 7-7 7')))];
 }
+const planRow = (p, i) => h('div', { class: 'item plan' }, h('button', { id: `plan${p.key}-${i.line}`, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
+  h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), notes(i)));
 function planForm(p, it) {
   const next = T.period(p.level, p.start + p.span), text = () => S.read(p.path) ?? '', close = () => box.close();
   const name = h('input', { value: it.title, required: true, autocomplete: 'off', enterkeyhint: 'done' });
@@ -140,11 +142,12 @@ function planForm(p, it) {
 const views = {
   today() { const d = T.fromKey(pick), isToday = pick === T.dayKey(); return [dayBar(d, isToday), timeline(d, isToday)]; },
   planner(arg) {
-    const p = T.parsePeriod(arg) || T.thisPeriod(level), list = T.items(S.read(p.path)), up = T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
+    const p = T.parsePeriod(arg) || T.thisPeriod(level), list = T.items(S.read(p.path)), up = p.level === 'week' ? null : T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
     return [planBar(p),
-      list.length ? list.map(i => h('div', { class: 'item plan' }, h('button', { id: 'plan' + i.line, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
-        h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), notes(i)))) : none(`No goals for ${p.full} yet.`),
+      list.length ? list.map(i => planRow(p, i)) : none(`No goals for ${p.full} yet.`),
       form('newplan', 'Add a goal', t => addPlan(p, t)),
+      // A month's goals show in its weeks too. They stay in the month's file, so a tick in one place shows in all.
+      p.level === 'week' && T.monthsIn(p).map(m => { const l = T.items(S.read(m.path)); return l.length > 0 && [h('h3', null, h('a', { href: planHref(m) }, m.full), ' goals'), l.map(i => planRow(m, i))]; }),
       inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => h('a', { class: 'note', href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')))],
       above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];
   },

@@ -204,6 +204,8 @@ export function parsePeriod(key) {
 export const thisPeriod = (level, d = new Date()) => level === 'week' ? week(weekNo(d)) : period(level, level === 'five' ? Math.max(monthNo(d), FIRST) : monthNo(d));
 const inMonth = p => p.level === 'week' ? monthNo(weekDay(p.start, 3)) : p.start;
 export const parentOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) - 1]; return l ? period(l, inMonth(p)) : null; };
+// The months a week has days in: one, or two where they meet.
+export const monthsIn = w => [...new Set([0, 6].map(n => monthNo(weekDay(w.start, n))))].map(m => period('month', m));
 export function childrenOf(p) {
   const l = LEVELS[LEVELS.indexOf(p.level) + 1]; if (!l) return [];
   const from = l === 'week' ? firstWeek(p.start) : p.start, to = l === 'week' ? firstWeek(p.start + 1) : p.start + p.span, out = [];
