@@ -1,6 +1,6 @@
 # Pie
 
-A small web app for markdown notes kept in a private GitHub repo. Five tabs: Today, Feed, Goals, Ideas and Notes. Works offline and has no server of its own.
+A small web app for markdown notes kept in a private GitHub repo. Six tabs: Today, Planner, Feed, Goals, Ideas and Notes. Works offline and has no server of its own.
 
 This repo holds only the app. Notes load on a device after its owner enters a GitHub key there, and the key is sent only to GitHub.
 

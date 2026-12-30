@@ -79,9 +79,44 @@ function blockForm(d, b) {
   document.body.append(box); box.showModal(); if (!b.raw) name.focus();
 }
 
+// ---------- planner ----------
+const LEVEL = { five: '5 years', year: 'Year', quarter: 'Quarter', month: 'Month' }, INSIDE = { five: 'Years', year: 'Quarters', quarter: 'Months' };
+let level = 'month';                                 // the level last looked at, for coming back to the tab
+const planHref = p => '#planner/' + p.key;
+const score = p => { const l = T.items(S.read(p.path)); return l.length ? `${l.filter(i => i.done).length} of ${l.length} done` : ''; };
+const addPlan = (p, t) => S.write(p.path, T.addItem(S.read(p.path), p.full, t));
+function planBar(p) {
+  const now = T.thisPeriod(p.level), to = q => location.hash = planHref(q), what = LEVEL[p.level].toLowerCase(), s = score(p);
+  return [h('div', { class: 'seg', role: 'group', 'aria-label': 'Plan for' }, T.LEVELS.map(l => h('a', { href: planHref(T.atLevel(p, l)), 'aria-current': l === p.level ? 'true' : null }, LEVEL[l]))),
+    h('div', { class: 'daybar' }, h('h2', null, p.name, h('small', null, p.sub + (s ? ', ' + s : ''))),
+      p.key !== now.key && h('button', { id: 'plannow', onclick: () => to(now) }, 'Now'),
+      h('button', { id: 'prevplan', class: 'arrow', 'aria-label': 'Previous ' + what, onclick: () => to(T.period(p.level, p.start - p.span)) }, svg('M15 5l-7 7 7 7')),
+      h('button', { id: 'nextplan', class: 'arrow', 'aria-label': 'Next ' + what, onclick: () => to(T.period(p.level, p.start + p.span)) }, svg('M9 5l7 7-7 7')))];
+}
+function planForm(p, it) {
+  const next = T.period(p.level, p.start + p.span), text = () => S.read(p.path) ?? '', close = () => box.close();
+  const name = h('input', { value: it.title, required: true, autocomplete: 'off', enterkeyhint: 'done' });
+  const move = () => { const r = T.takeItem(text(), it); if (r) { S.write(next.path, T.addItem(S.read(next.path), next.full, it.title) + r.notes.map(n => n + '\n').join('')); S.write(p.path, r.text); } close(); };
+  const box = h('dialog', { class: 'sheet', 'aria-label': 'Edit goal', onclose: () => box.remove(), onclick: e => { if (e.target === box) close(); } },
+    h('form', { onsubmit: e => { e.preventDefault(); const t = name.value.trim(); if (!t) return; const r = T.renameItem(text(), it, t); if (r === null) addPlan(p, t); else S.write(p.path, r); close(); } },
+      h('h3', null, 'Edit goal'), h('label', { class: 'field' }, 'Goal', name),
+      h('div', { class: 'row gap' }, h('button', { class: 'go' }, 'Save'), !it.done && h('button', { type: 'button', onclick: move }, 'Move to ' + next.full),
+        h('button', { type: 'button', class: 'danger', onclick: () => { const r = T.takeItem(text(), it); if (r) S.write(p.path, r.text); close(); } }, 'Delete'), h('button', { type: 'button', onclick: close }, 'Cancel'))));
+  document.body.append(box); box.showModal();
+}
+
 // ---------- tabs ----------
 const views = {
   today() { const d = T.fromKey(pick), isToday = pick === T.dayKey(); return [dayBar(d, isToday), timeline(d, isToday)]; },
+  planner(arg) {
+    const p = T.parsePeriod(arg) || T.thisPeriod(level), list = T.items(S.read(p.path)), up = T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
+    return [planBar(p),
+      list.length ? list.map(i => h('div', { class: 'item plan' }, h('button', { id: 'plan' + i.line, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
+        h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), notes(i)))) : none(`No goals for ${p.full} yet.`),
+      form('newplan', 'Add a goal for ' + p.full, t => addPlan(p, t)),
+      inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => h('a', { class: 'note', href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')))],
+      above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];
+  },
   feed() {
     const f = T.groups(S.read('feed.md'));
     return [h('h2', null, 'Feed'), f.updated && h('p', { class: 'dim' }, 'Updated ' + f.updated),

@@ -144,6 +144,49 @@ export function toggleLine(text, n, raw) {
 export const addItem = (text, heading, t, note) =>
   `${(text || `# ${heading}\n`).replace(/\s+$/, '')}\n${/\n[-*] |\n\s+[-*] /.test(text || '') ? '' : '\n'}- [ ] ${t}\n${note ? `  - ${note}\n` : ''}`;
 
+// An item's own line and the notes under it: where it is now, even if ticked since, or null if it is gone.
+function itemAt(L, it) {
+  let s = L[it.line] === it.raw ? it.line : L.indexOf(it.raw); if (s < 0) s = L.findIndex(l => l.match(ITEM)?.[2].trim() === it.title); if (s < 0) return null;
+  let e = s + 1; while (e < L.length && /^\s+[-*] /.test(L[e])) e++;
+  return [s, e];
+}
+export function renameItem(text, it, t) {
+  const L = text.split('\n'), r = itemAt(L, it); if (!r) return null;
+  L[r[0]] = L[r[0]].slice(0, 6) + t; return L.join('\n');
+}
+// Takes an item out. Gives the text without it, and the notes that were under it.
+export function takeItem(text, it) {
+  const L = text.split('\n'), r = itemAt(L, it); if (!r) return null;
+  const [, ...notes] = L.splice(r[0], r[1] - r[0]); return { text: L.join('\n'), notes };
+}
+
+// ---------- planner ----------
+
+// A period is a level and its first month, counted in months from year 0. Each has one file, plans/<key>.md.
+export const LEVELS = ['five', 'year', 'quarter', 'month'];
+const SPAN = { five: 60, year: 12, quarter: 3, month: 1 }, FIRST = 2027 * 12;   // five-year plans run 2027-2031, 2032-2036 and so on
+const month = m => new Date(2000, m, 1).toLocaleDateString('en-GB', { month: 'long' });
+export function period(level, at) {
+  const span = SPAN[level], off = level === 'five' ? FIRST % span : 0, start = Math.floor((at - off) / span) * span + off;
+  const y = Math.floor(start / 12), m = start % 12, q = `Q${m / 3 + 1}`;
+  const [key, name, sub] = { five: () => [`${y}-${y + 4}`, `${y}–${y + 4}`, 'Five years'], year: () => [`${y}`, `${y}`, 'Year'],
+    quarter: () => [`${y}-${q}`, `${q} ${y}`, `${month(m)} to ${month(m + 2)}`], month: () => [`${y}-${pad(m + 1)}`, month(m), `${y}`] }[level]();
+  return { level, start, span, key, name, sub, full: level === 'month' ? `${name} ${y}` : name, path: `plans/${key}.md` };
+}
+export function parsePeriod(key) {
+  const m = key.match(/^(\d{4})(?:-(?:(\d{4})|Q([1-4])|(0[1-9]|1[0-2])))?$/); if (!m) return null;
+  const p = period(m[2] ? 'five' : m[3] ? 'quarter' : m[4] ? 'month' : 'year', m[1] * 12 + (m[3] ? (m[3] - 1) * 3 : m[4] ? m[4] - 1 : 0));
+  return p.key === key ? p : null;
+}
+export const thisPeriod = (level, d = new Date()) => { const at = d.getFullYear() * 12 + d.getMonth(); return period(level, level === 'five' ? Math.max(at, FIRST) : at); };
+export const parentOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) - 1]; return l ? period(l, p.start) : null; };
+export const childrenOf = p => { const l = LEVELS[LEVELS.indexOf(p.level) + 1]; return l ? Array.from({ length: p.span / SPAN[l] }, (_, i) => period(l, p.start + i * SPAN[l])) : []; };
+// The same place at another level: now if p is now, otherwise where p starts.
+export const atLevel = (p, level) => {
+  const now = thisPeriod(level), here = p.key === thisPeriod(p.level).key;
+  return here && (now.span > p.span || now.start >= p.start) ? now : period(level, p.start);
+};
+
 const doneLine = (l, t) => { const m = l.match(/^\s*[-*] \[[xX]\] (.+)$/); return !!m && m[1].trim().toLowerCase() === t.toLowerCase(); };
 export const didGoal = (text, t) => (text || '').split('\n').some(l => doneLine(l, t));
 export const undoGoal = (text, t) => text.split('\n').filter(l => !doneLine(l, t)).join('\n');
