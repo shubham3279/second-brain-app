@@ -115,8 +115,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) remi
 const LEVEL = { week: 'Week', quarter: 'Quarter', year: 'Year', five: '5 years' }, INSIDE = { five: 'Years', year: 'Quarters' };
 let level = 'week';                                  // the level last looked at, for coming back to the tab
 const planHref = p => '#planner/' + p.key;
-// A quarter's goals are its own and its months'. Each comes with the period whose file it is in.
-const goalsIn = p => [p, ...(p.level === 'quarter' ? T.childrenOf(p) : [])].flatMap(q => T.items(S.read(q.path)).map(i => ({ q, i })));
+// A period's goals are its own and those of every period inside it, down to the weeks. Each comes with the period whose file it is in.
+const goalsIn = p => [...T.items(S.read(p.path)).map(i => ({ q: p, i })), ...T.childrenOf(p).flatMap(goalsIn)];
 const score = p => { const l = goalsIn(p).map(g => g.i); return l.length ? `${l.filter(i => i.done).length} of ${l.length} done` : ''; };
 const addPlan = (p, t) => S.write(p.path, T.addItem(S.read(p.path), p.head, t));
 function planBar(p) {
@@ -153,7 +153,7 @@ const planRow = (p, i, drag, label) => h('div', { class: 'item plan' }, h('butto
   h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), label && h('p', { class: 'dim small' }, label), notes(i)),
   drag && h('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to another month', onpointerdown: e => dragGoal(e, p, i) }, svg('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01')));
 const planMonth = m => h('div', { class: 'month', 'data-drop': m.key }, h('h3', null, m.name, m.key === T.thisPeriod('month').key && h('em', null, 'Now'), h('small', null, score(m))),
-  T.items(S.read(m.path)).map(i => planRow(m, i, true)), form('newplan-' + m.key, 'Add a goal for ' + m.name, t => addPlan(m, t)),
+  goalsIn(m).map(g => planRow(g.q, g.i, g.q === m, g.q !== m && g.q.name)), form('newplan-' + m.key, 'Add a goal for ' + m.name, t => addPlan(m, t)),
   h('div', { class: 'weeks', role: 'group', 'aria-label': 'Weeks of ' + m.name }, T.childrenOf(m).map(w => h('a', { href: planHref(w), 'aria-current': w.key === T.thisPeriod('week').key ? 'date' : null }, w.name))));
 function planForm(p, it) {
   const next = T.period(p.level, p.start + p.span), text = () => S.read(p.path) ?? '', close = () => box.close();
@@ -176,7 +176,7 @@ const views = {
     const at = T.parsePeriod(arg) || T.thisPeriod(level), p = at.level === 'month' ? T.parentOf(at) : at, list = T.items(S.read(p.path)), up = p.level === 'week' ? null : T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
     const q = p.level === 'quarter', own = [list.length ? list.map(i => planRow(p, i, q)) : none(q ? 'No goals here yet.' : `No goals for ${p.full} yet.`), form('newplan', 'Add a goal', t => addPlan(p, t))];
     return [planBar(p), q ? h('div', { class: 'month any', 'data-drop': p.key }, h('h3', null, 'Any month'), own.flat()) : own,
-      // A month's goals show in its weeks too, and every period lists the goals one level inside it. Each goal stays in its own file, so a tick in one place shows in all.
+      // A month's goals show in its weeks too, and every period lists all the goals inside it. Each goal stays in its own file, so a tick in one place shows in all.
       p.level === 'week' && T.monthsIn(p).map(m => { const l = T.items(S.read(m.path)); return l.length > 0 && [h('h3', null, h('a', { href: planHref(m) }, m.full), ' goals'), l.map(i => planRow(m, i))]; }),
       p.level === 'quarter' ? inside.map(planMonth) : inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => { const l = goalsIn(c); return [h('a', { class: 'note' + (l.length ? ' has' : ''), href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')), l.length > 0 && h('div', { class: 'inside' }, l.map(g => planRow(g.q, g.i, false, g.q !== c && g.q.name)))]; })],
       above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];

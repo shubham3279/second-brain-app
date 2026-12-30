@@ -178,7 +178,7 @@ export function takeItem(text, it) {
 // Each has one file, plans/<key>.md. Weeks run Monday to Sunday and belong to the month and year their Thursday is in.
 export const LEVELS = ['five', 'year', 'quarter', 'month', 'week'];
 const SPAN = { five: 60, year: 12, quarter: 3, month: 1, week: 1 }, FIRST = 2027 * 12;   // five-year plans run 2027-2031, 2032-2036 and so on
-const month = (m, style = 'long') => new Date(2000, m, 1).toLocaleDateString('en-GB', { month: style }).slice(0, style === 'short' ? 3 : 20);
+const MONTHS = Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString('en-GB', { month: 'long' })), month = (m, style) => style === 'short' ? MONTHS[m].slice(0, 3) : MONTHS[m];
 const weekDay = (w, n) => new Date(2000, 0, 3 + w * 7 + n), monthNo = d => d.getFullYear() * 12 + d.getMonth();
 const days = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5, weekNo = d => Math.floor((days(d) - days(new Date(2000, 0, 3))) / 7);
 const firstWeek = m => { const w = weekNo(new Date(Math.floor(m / 12), m % 12, 1)); return monthNo(weekDay(w, 3)) === m ? w : w + 1; };
