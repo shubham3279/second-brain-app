@@ -146,9 +146,9 @@ const views = {
     return [planBar(p),
       list.length ? list.map(i => planRow(p, i)) : none(`No goals for ${p.full} yet.`),
       form('newplan', 'Add a goal', t => addPlan(p, t)),
-      // A month's goals show in its weeks too. They stay in the month's file, so a tick in one place shows in all.
+      // A month's goals show in its weeks too, and every period lists the goals one level inside it. Each goal stays in its own file, so a tick in one place shows in all.
       p.level === 'week' && T.monthsIn(p).map(m => { const l = T.items(S.read(m.path)); return l.length > 0 && [h('h3', null, h('a', { href: planHref(m) }, m.full), ' goals'), l.map(i => planRow(m, i))]; }),
-      inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => h('a', { class: 'note', href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')))],
+      inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => { const l = T.items(S.read(c.path)); return [h('a', { class: 'note' + (l.length ? ' has' : ''), href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')), l.length > 0 && h('div', { class: 'inside' }, l.map(i => planRow(c, i)))]; })],
       above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];
   },
   feed() {
