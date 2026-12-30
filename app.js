@@ -111,10 +111,13 @@ setInterval(remindNow, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) remindNow(); });
 
 // ---------- planner ----------
-const LEVEL = { week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year', five: '5 years' }, INSIDE = { five: 'Years', year: 'Quarters', quarter: 'Months', month: 'Weeks' };
+// Months have no page of their own: a quarter's page holds its three months.
+const LEVEL = { week: 'Week', quarter: 'Quarter', year: 'Year', five: '5 years' }, INSIDE = { five: 'Years', year: 'Quarters' };
 let level = 'week';                                  // the level last looked at, for coming back to the tab
 const planHref = p => '#planner/' + p.key;
-const score = p => { const l = T.items(S.read(p.path)); return l.length ? `${l.filter(i => i.done).length} of ${l.length} done` : ''; };
+// A quarter's goals are its own and its months'. Each comes with the period whose file it is in.
+const goalsIn = p => [p, ...(p.level === 'quarter' ? T.childrenOf(p) : [])].flatMap(q => T.items(S.read(q.path)).map(i => ({ q, i })));
+const score = p => { const l = goalsIn(p).map(g => g.i); return l.length ? `${l.filter(i => i.done).length} of ${l.length} done` : ''; };
 const addPlan = (p, t) => S.write(p.path, T.addItem(S.read(p.path), p.head, t));
 function planBar(p) {
   const now = T.thisPeriod(p.level), to = q => location.hash = planHref(q), what = LEVEL[p.level].toLowerCase(), s = score(p);
@@ -124,15 +127,43 @@ function planBar(p) {
       h('button', { id: 'prevplan', class: 'arrow', 'aria-label': 'Previous ' + what, onclick: () => to(T.period(p.level, p.start - p.span)) }, svg('M15 5l-7 7 7 7')),
       h('button', { id: 'nextplan', class: 'arrow', 'aria-label': 'Next ' + what, onclick: () => to(T.period(p.level, p.start + p.span)) }, svg('M9 5l7 7-7 7')))];
 }
-const planRow = (p, i) => h('div', { class: 'item plan' }, h('button', { id: `plan${p.key}-${i.line}`, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
-  h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), notes(i)));
+// Moves a goal, its notes and its tick to another period's file.
+function moveGoal(p, it, q, title = it.title) {
+  const r = T.takeItem(S.read(p.path) ?? '', it); if (!r) return false;
+  let t = T.addItem(S.read(q.path), q.head, title); if (it.done) { const n = t.lastIndexOf('- [ ] '); t = t.slice(0, n) + '- [x] ' + t.slice(n + 6); }
+  S.write(q.path, t + r.notes.map(n => n + '\n').join('')); S.write(p.path, r.text); return true;
+}
+// Dragging by the handle, with a mouse or a finger. The page is not redrawn until the goal is dropped.
+let dragging = false;
+function dragGoal(e, p, it) {
+  if (dragging || e.button > 0) return; e.preventDefault();
+  const grip = e.currentTarget, row = grip.closest('.plan'), main = $('main'), y0 = e.clientY + main.scrollTop; let y = e.clientY, x = e.clientX, zone = null, frame = 0;
+  dragging = true; grip.setPointerCapture(e.pointerId); row.classList.add('moving');
+  const step = () => {
+    const box = main.getBoundingClientRect(); main.scrollTop += y < box.top + 60 ? -8 : y > box.bottom - 60 ? 8 : 0;
+    row.style.transform = `translateY(${y + main.scrollTop - y0}px)`;
+    const z = document.elementFromPoint(x, y)?.closest('[data-drop]') || null; if (z !== zone) { zone?.classList.remove('over'); zone = z; if (z && z.dataset.drop !== p.key) z.classList.add('over'); }
+    frame = requestAnimationFrame(step);
+  };
+  const end = ok => { cancelAnimationFrame(frame); grip.onpointermove = grip.onpointerup = grip.onpointercancel = null; row.classList.remove('moving'); row.style.transform = ''; zone?.classList.remove('over'); dragging = false;
+    const q = ok && zone && zone.dataset.drop !== p.key && T.parsePeriod(zone.dataset.drop); if (q) moveGoal(p, it, q); draw(); };
+  grip.onpointermove = m => { x = m.clientX; y = m.clientY; }; grip.onpointerup = () => end(true); grip.onpointercancel = () => end(false); step();
+}
+const planRow = (p, i, drag, label) => h('div', { class: 'item plan' }, h('button', { id: `plan${p.key}-${i.line}`, class: 'tick' + (i.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(i.done), 'aria-label': i.title, onclick: () => tick(p.path, i) }),
+  h('div', null, h('button', { class: 'planname' + (i.done ? ' done' : ''), title: 'Edit', onclick: () => planForm(p, i) }, i.title), label && h('p', { class: 'dim small' }, label), notes(i)),
+  drag && h('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to another month', onpointerdown: e => dragGoal(e, p, i) }, svg('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01')));
+const planMonth = m => h('div', { class: 'month', 'data-drop': m.key }, h('h3', null, m.name, m.key === T.thisPeriod('month').key && h('em', null, 'Now'), h('small', null, score(m))),
+  T.items(S.read(m.path)).map(i => planRow(m, i, true)), form('newplan-' + m.key, 'Add a goal for ' + m.name, t => addPlan(m, t)),
+  h('div', { class: 'weeks', role: 'group', 'aria-label': 'Weeks of ' + m.name }, T.childrenOf(m).map(w => h('a', { href: planHref(w), 'aria-current': w.key === T.thisPeriod('week').key ? 'date' : null }, w.name))));
 function planForm(p, it) {
   const next = T.period(p.level, p.start + p.span), text = () => S.read(p.path) ?? '', close = () => box.close();
   const name = h('input', { value: it.title, required: true, autocomplete: 'off', enterkeyhint: 'done' });
-  const move = () => { const r = T.takeItem(text(), it); if (r) { S.write(next.path, T.addItem(S.read(next.path), next.head, it.title) + r.notes.map(n => n + '\n').join('')); S.write(p.path, r.text); } close(); };
+  const move = () => { moveGoal(p, it, next); close(); };
+  const quarter = p.level === 'quarter' ? p : p.level === 'month' ? T.parentOf(p) : null;     // a goal can sit in a quarter without a month
+  const when = quarter && h('select', null, [quarter, ...T.childrenOf(quarter)].map(q => h('option', { value: q.key, selected: q.key === p.key }, q === quarter ? 'Any month' : q.name)));
   const box = h('dialog', { class: 'sheet', 'aria-label': 'Edit goal', onclose: () => box.remove(), onclick: e => { if (e.target === box) close(); } },
-    h('form', { onsubmit: e => { e.preventDefault(); const t = name.value.trim(); if (!t) return; const r = T.renameItem(text(), it, t); if (r === null) addPlan(p, t); else S.write(p.path, r); close(); } },
-      h('h3', null, 'Edit goal'), h('label', { class: 'field' }, 'Goal', name),
+    h('form', { onsubmit: e => { e.preventDefault(); const t = name.value.trim(); if (!t) return; if (when && when.value !== p.key && moveGoal(p, it, T.parsePeriod(when.value), t)) return close(); const r = T.renameItem(text(), it, t); if (r === null) addPlan(p, t); else S.write(p.path, r); close(); } },
+      h('h3', null, 'Edit goal'), h('label', { class: 'field' }, 'Goal', name), when && h('label', { class: 'field' }, 'Month', when),
       h('div', { class: 'row gap' }, h('button', { class: 'go' }, 'Save'), !it.done && h('button', { type: 'button', onclick: move }, 'Move to ' + next.full),
         h('button', { type: 'button', class: 'danger', onclick: () => { const r = T.takeItem(text(), it); if (r) S.write(p.path, r.text); close(); } }, 'Delete'), h('button', { type: 'button', onclick: close }, 'Cancel'))));
   document.body.append(box); box.showModal();
@@ -142,13 +173,12 @@ function planForm(p, it) {
 const views = {
   today() { const d = T.fromKey(pick), isToday = pick === T.dayKey(); return [dayBar(d, isToday), timeline(d, isToday)]; },
   planner(arg) {
-    const p = T.parsePeriod(arg) || T.thisPeriod(level), list = T.items(S.read(p.path)), up = p.level === 'week' ? null : T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
-    return [planBar(p),
-      list.length ? list.map(i => planRow(p, i)) : none(`No goals for ${p.full} yet.`),
-      form('newplan', 'Add a goal', t => addPlan(p, t)),
+    const at = T.parsePeriod(arg) || T.thisPeriod(level), p = at.level === 'month' ? T.parentOf(at) : at, list = T.items(S.read(p.path)), up = p.level === 'week' ? null : T.parentOf(p), above = up ? live(up.path) : [], inside = T.childrenOf(p); level = p.level;
+    const q = p.level === 'quarter', own = [list.length ? list.map(i => planRow(p, i, q)) : none(q ? 'No goals here yet.' : `No goals for ${p.full} yet.`), form('newplan', 'Add a goal', t => addPlan(p, t))];
+    return [planBar(p), q ? h('div', { class: 'month any', 'data-drop': p.key }, h('h3', null, 'Any month'), own.flat()) : own,
       // A month's goals show in its weeks too, and every period lists the goals one level inside it. Each goal stays in its own file, so a tick in one place shows in all.
       p.level === 'week' && T.monthsIn(p).map(m => { const l = T.items(S.read(m.path)); return l.length > 0 && [h('h3', null, h('a', { href: planHref(m) }, m.full), ' goals'), l.map(i => planRow(m, i))]; }),
-      inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => { const l = T.items(S.read(c.path)); return [h('a', { class: 'note' + (l.length ? ' has' : ''), href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')), l.length > 0 && h('div', { class: 'inside' }, l.map(i => planRow(c, i)))]; })],
+      p.level === 'quarter' ? inside.map(planMonth) : inside.length > 0 && [h('h3', null, INSIDE[p.level]), inside.map(c => { const l = goalsIn(c); return [h('a', { class: 'note' + (l.length ? ' has' : ''), href: planHref(c) }, h('b', null, c.name, c.key === T.thisPeriod(c.level).key && h('em', null, 'Now')), h('span', null, score(c) || 'No goals yet')), l.length > 0 && h('div', { class: 'inside' }, l.map(g => planRow(g.q, g.i, false, g.q !== c && g.q.name)))]; })],
       above.length > 0 && [h('h3', null, 'Bigger picture: ', h('a', { href: planHref(up) }, up.full)), h('ul', { class: 'above' }, above.map(i => h('li', null, i.title)))]];
   },
   feed() {
@@ -217,6 +247,7 @@ function top() {
 }
 let shown = '';
 function draw(force) {
+  if (dragging) return;
   top();
   let [name, ...r] = location.hash.slice(1).split('/'), arg = '';
   try { arg = decodeURIComponent(r.join('/')); } catch {}
